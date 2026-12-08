@@ -2,9 +2,11 @@
 
 namespace Ua\LaravelOktaOidc\Http\Controllers;
 
+use Illuminate\Contracts\Auth\StatefulGuard;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\View\View;
 use Laravel\Socialite\Facades\Socialite;
 use Laravel\Socialite\Two\AbstractProvider;
@@ -77,13 +79,21 @@ class OidcController extends Controller
             $userBootstrapper->bootstrap($request, $principal, $oidcUser);
         } catch (Throwable $e) {
             // The session keys are written before the bootstrapper so it can read
-            // them. If it rejects the user (abort(403)) or fails, remove them again,
-            // or the saved session would still pass the okta-oidc.auth middleware.
+            // them. If it rejects the user (abort(403)) or fails, undo the sign-in:
+            // otherwise the saved session would still pass the okta-oidc.auth
+            // middleware, or Laravel's auth middleware after an Auth::login().
             $request->session()->forget([
                 OidcConfig::principalSessionKey(),
                 OidcConfig::idTokenSessionKey(),
                 OidcConfig::expiresAtSessionKey(),
+                ...array_keys(OidcConfig::sessionClaims()),
             ]);
+
+            $guard = Auth::guard();
+
+            if ($guard instanceof StatefulGuard && $guard->hasUser()) {
+                $guard->logout();
+            }
 
             throw $e;
         }

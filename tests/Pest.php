@@ -60,7 +60,7 @@ function fakeOktaCallback(int $expiresIn = 3600): void
 {
     $user = (new SocialiteUser)
         ->setRaw(['preferred_username' => 'JDoe@example.edu'])
-        ->map(['id' => '00u1', 'name' => 'Jane Doe', 'email' => 'jdoe@example.edu'])
+        ->map(['id' => '00u1', 'name' => 'Jane Doe', 'email' => 'jdoe@example.edu', 'id_token' => 'fake-id-token'])
         ->setExpiresIn($expiresIn);
 
     $provider = Mockery::mock(AbstractProvider::class);

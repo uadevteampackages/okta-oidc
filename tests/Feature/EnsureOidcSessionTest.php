@@ -165,15 +165,15 @@ it('rejects a principal the OIDC callback did not write when session_expiry is a
         ->assertRedirect(route(OidcConfig::routeName('login')));
 });
 
-it('rejects an empty principal when session_expiry is app', function () {
-    config()->set('okta-oidc.session_expiry', 'app');
+it('rejects an empty principal', function (string $mode) {
+    config()->set('okta-oidc.session_expiry', $mode);
 
     $this->withSession([
         OidcConfig::principalSessionKey() => '',
         OidcConfig::expiresAtSessionKey() => now()->addHour()->toIso8601String(),
     ])->get('/protected')
         ->assertRedirect(route(OidcConfig::routeName('login')));
-});
+})->with(['token', 'app']);
 
 it('still requires the principal when session_expiry is app', function () {
     config()->set('okta-oidc.session_expiry', 'app');
