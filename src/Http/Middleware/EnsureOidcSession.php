@@ -7,7 +7,9 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Date;
 use Symfony\Component\HttpFoundation\Response;
+use Throwable;
 use Ua\LaravelOktaOidc\Auth\OidcGuardUser;
 use Ua\LaravelOktaOidc\Http\Concerns\RespondsToInertia;
 use Ua\LaravelOktaOidc\Support\OidcConfig;
@@ -92,11 +94,49 @@ class EnsureOidcSession
             return false;
         }
 
-        // In 'app' mode Laravel's session lifetime decides; the token expiry is ignored.
+        // In 'app' mode Laravel's session lifetime decides, up to the absolute limit
+        // from sign-in; the token expiry is ignored.
         if (OidcConfig::expiresWithAppSession()) {
-            return true;
+            return $this->withinMaxLifetime($request);
         }
 
         return now()->lt($expiresAt);
+    }
+
+    protected function withinMaxLifetime(Request $request): bool
+    {
+        $maxMinutes = OidcConfig::sessionMaxLifetime();
+
+        if ($maxMinutes === null) {
+            return true;
+        }
+
+        // A session from before this key existed has no sign-in time; send it back
+        // through Okta once rather than letting it run without a limit.
+        $authenticatedAt = $request->session()->get(OidcConfig::authenticatedAtSessionKey());
+
+        if (! filled($authenticatedAt)) {
+            return false;
+        }
+
+        // Only the exact format the callback writes: a relative value such as 'now'
+        // would otherwise give a fresh limit on every request.
+        try {
+            $signedInAt = is_string($authenticatedAt)
+                ? Date::createFromFormat('Y-m-d\\TH:i:sP', $authenticatedAt)
+                : null;
+        } catch (Throwable) {
+            $signedInAt = null;
+        }
+
+        // createFromFormat() rolls impossible values forward (an hour of 25 becomes the
+        // next day), so also require the value to read back unchanged.
+        if (! $signedInAt || $signedInAt->toIso8601String() !== $authenticatedAt) {
+            return false;
+        }
+
+        $limit = $signedInAt->addMinutes($maxMinutes);
+
+        return now()->lt($limit);
     }
 }

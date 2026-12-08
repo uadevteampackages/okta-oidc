@@ -117,8 +117,11 @@ class OidcController extends Controller
         if ($previousPrincipal === $principal) {
             // The same person re-authenticating, typically after the token expired.
             // Keep their app state (forms, filters, cached lookups) and only rotate
-            // the session ID.
+            // the session ID. Drop the stored claims, though: the bootstrapper only
+            // writes claims that are filled, so a group Okta no longer sends would
+            // otherwise survive the re-check.
             $request->session()->regenerate(true);
+            $request->session()->forget(array_keys(OidcConfig::sessionClaims()));
         } else {
             // A different person, or a session with no principal at all. Nothing in
             // it may carry over: apps cache user-keyed data in the session, and
@@ -133,6 +136,8 @@ class OidcController extends Controller
         if (filled($oidcUser->id_token ?? null)) {
             $request->session()->put(OidcConfig::idTokenSessionKey(), $oidcUser->id_token);
         }
+
+        $request->session()->put(OidcConfig::authenticatedAtSessionKey(), now()->toIso8601String());
 
         if (filled($oidcUser->expiresIn ?? null)) { // @phpstan-ignore nullCoalesce.property
             $request->session()->put(
@@ -152,6 +157,7 @@ class OidcController extends Controller
                 OidcConfig::principalSessionKey(),
                 OidcConfig::idTokenSessionKey(),
                 OidcConfig::expiresAtSessionKey(),
+                OidcConfig::authenticatedAtSessionKey(),
                 ...array_keys(OidcConfig::sessionClaims()),
             ]);
 
