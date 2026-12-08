@@ -2,6 +2,7 @@
 
 namespace Ua\LaravelOktaOidc\Http\Middleware;
 
+use Carbon\Carbon;
 use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -92,11 +93,31 @@ class EnsureOidcSession
             return false;
         }
 
-        // In 'app' mode Laravel's session lifetime decides; the token expiry is ignored.
+        // In 'app' mode Laravel's session lifetime decides, up to the absolute limit
+        // from sign-in; the token expiry is ignored.
         if (OidcConfig::expiresWithAppSession()) {
-            return true;
+            return $this->withinMaxLifetime($request);
         }
 
         return now()->lt($expiresAt);
+    }
+
+    protected function withinMaxLifetime(Request $request): bool
+    {
+        $maxMinutes = OidcConfig::sessionMaxLifetime();
+
+        if ($maxMinutes === null) {
+            return true;
+        }
+
+        // A session from before this key existed has no sign-in time; send it back
+        // through Okta once rather than letting it run without a limit.
+        $authenticatedAt = $request->session()->get(OidcConfig::authenticatedAtSessionKey());
+
+        if (! filled($authenticatedAt)) {
+            return false;
+        }
+
+        return now()->lt(Carbon::parse($authenticatedAt)->addMinutes($maxMinutes));
     }
 }

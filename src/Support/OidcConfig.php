@@ -47,6 +47,26 @@ class OidcConfig
         return config('okta-oidc.session_keys.expires_at', 'okta.session_expires_at');
     }
 
+    public static function authenticatedAtSessionKey(): string
+    {
+        return config('okta-oidc.session_keys.authenticated_at', 'okta.authenticated_at');
+    }
+
+    /**
+     * Minutes an 'app' session may last from sign-in, or null for no limit. A missing
+     * key (an older published config) uses the 10 hour default; 0 or less disables it.
+     */
+    public static function sessionMaxLifetime(): ?int
+    {
+        $minutes = config('okta-oidc.session_max_lifetime', 600);
+
+        if ($minutes === null || $minutes === '') {
+            return 600;
+        }
+
+        return (int) $minutes > 0 ? (int) $minutes : null;
+    }
+
     /**
      * True when the session should outlive the access token and end only when
      * Laravel's own session does. Any value other than 'app' (case-insensitive)

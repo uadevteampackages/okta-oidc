@@ -134,6 +134,8 @@ class OidcController extends Controller
             $request->session()->put(OidcConfig::idTokenSessionKey(), $oidcUser->id_token);
         }
 
+        $request->session()->put(OidcConfig::authenticatedAtSessionKey(), now()->toIso8601String());
+
         if (filled($oidcUser->expiresIn ?? null)) { // @phpstan-ignore nullCoalesce.property
             $request->session()->put(
                 OidcConfig::expiresAtSessionKey(),
@@ -152,6 +154,7 @@ class OidcController extends Controller
                 OidcConfig::principalSessionKey(),
                 OidcConfig::idTokenSessionKey(),
                 OidcConfig::expiresAtSessionKey(),
+                OidcConfig::authenticatedAtSessionKey(),
                 ...array_keys(OidcConfig::sessionClaims()),
             ]);
 

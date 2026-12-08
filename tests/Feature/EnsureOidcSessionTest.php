@@ -151,6 +151,7 @@ it('ignores an expired access token when session_expiry is app', function () {
     $this->withSession([
         OidcConfig::principalSessionKey() => 'jdoe',
         OidcConfig::expiresAtSessionKey() => now()->subHours(3)->toIso8601String(),
+        OidcConfig::authenticatedAtSessionKey() => now()->subHours(4)->toIso8601String(),
     ]);
 
     $this->get('/protected')->assertOk();
@@ -185,4 +186,66 @@ it('still requires the principal when session_expiry is app', function () {
 
     $this->post('/protected')
         ->assertRedirect(route(OidcConfig::routeName('expired')));
+});
+
+function appSessionSignedInAgo(int $hours): array
+{
+    return [
+        OidcConfig::principalSessionKey() => 'jdoe',
+        OidcConfig::expiresAtSessionKey() => now()->subHours($hours - 1)->toIso8601String(),
+        OidcConfig::authenticatedAtSessionKey() => now()->subHours($hours)->toIso8601String(),
+    ];
+}
+
+it('keeps an app session that is within the 10 hour default limit', function () {
+    config()->set('okta-oidc.session_expiry', 'app');
+
+    $this->withSession(appSessionSignedInAgo(9))->get('/protected')->assertOk();
+});
+
+it('ends an app session past the 10 hour default limit, however active', function () {
+    config()->set('okta-oidc.session_expiry', 'app');
+
+    $this->withSession(appSessionSignedInAgo(11))->get('/protected')
+        ->assertRedirect(route(OidcConfig::routeName('login')));
+});
+
+it('ends an app session past the limit on unsafe requests too', function () {
+    config()->set('okta-oidc.session_expiry', 'app');
+
+    $this->withSession(appSessionSignedInAgo(11))->post('/protected')
+        ->assertRedirect(route(OidcConfig::routeName('expired')));
+});
+
+it('uses a configured session_max_lifetime', function () {
+    config()->set('okta-oidc.session_expiry', 'app');
+    config()->set('okta-oidc.session_max_lifetime', 120);
+
+    $this->withSession(appSessionSignedInAgo(3))->get('/protected')
+        ->assertRedirect(route(OidcConfig::routeName('login')));
+});
+
+it('has no limit when session_max_lifetime is 0', function () {
+    config()->set('okta-oidc.session_expiry', 'app');
+    config()->set('okta-oidc.session_max_lifetime', 0);
+
+    $this->withSession(appSessionSignedInAgo(48))->get('/protected')->assertOk();
+});
+
+it('sends an app session without a sign-in time back through Okta', function () {
+    config()->set('okta-oidc.session_expiry', 'app');
+
+    $this->withSession([
+        OidcConfig::principalSessionKey() => 'jdoe',
+        OidcConfig::expiresAtSessionKey() => now()->addHour()->toIso8601String(),
+    ])->get('/protected')
+        ->assertRedirect(route(OidcConfig::routeName('login')));
+});
+
+it('ignores session_max_lifetime in token mode', function () {
+    $this->withSession([
+        OidcConfig::principalSessionKey() => 'jdoe',
+        OidcConfig::expiresAtSessionKey() => now()->addHour()->toIso8601String(),
+        OidcConfig::authenticatedAtSessionKey() => now()->subHours(11)->toIso8601String(),
+    ])->get('/protected')->assertOk();
 });

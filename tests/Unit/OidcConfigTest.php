@@ -120,3 +120,25 @@ it('falls back to the access token expiry for an unknown session_expiry value', 
 
     expect(OidcConfig::expiresWithAppSession())->toBeFalse();
 });
+
+it('defaults session_max_lifetime to 10 hours', function () {
+    expect(OidcConfig::sessionMaxLifetime())->toBe(600);
+});
+
+it('returns a configured session_max_lifetime from an env string', function () {
+    config()->set('okta-oidc.session_max_lifetime', '120');
+
+    expect(OidcConfig::sessionMaxLifetime())->toBe(120);
+});
+
+it('uses the default session_max_lifetime for an empty value', function () {
+    config()->set('okta-oidc.session_max_lifetime', '');
+
+    expect(OidcConfig::sessionMaxLifetime())->toBe(600);
+});
+
+it('removes the session_max_lifetime limit for 0 or less', function (mixed $value) {
+    config()->set('okta-oidc.session_max_lifetime', $value);
+
+    expect(OidcConfig::sessionMaxLifetime())->toBeNull();
+})->with([0, '0', -5]);

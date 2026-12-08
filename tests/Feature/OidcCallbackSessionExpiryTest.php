@@ -34,6 +34,7 @@ it('stores the access token expiry by default', function () {
     expect(session(OidcConfig::principalSessionKey()))->toBe('jdoe');
     expect(session(OidcConfig::expiresAtSessionKey()))
         ->toBe(now()->addSeconds(3600)->toIso8601String());
+    expect(session(OidcConfig::authenticatedAtSessionKey()))->toBe(now()->toIso8601String());
 });
 
 it('still stores the access token expiry when session_expiry is app', function () {
@@ -55,6 +56,20 @@ it('keeps an app-session login valid after the access token lifetime passes', fu
 
     $this->travel(2)->hours();
     $this->get('/protected')->assertOk();
+});
+
+it('sends an active app-session login back through Okta after 10 hours', function () {
+    config()->set('okta-oidc.session_expiry', 'app');
+    Route::middleware(['web', 'okta-oidc.auth'])->get('/protected', fn () => 'ok');
+    fakeOktaCallback();
+
+    $this->get(route(OidcConfig::routeName('callback')))->assertRedirect();
+
+    $this->travel(9)->hours();
+    $this->get('/protected')->assertOk();
+
+    $this->travel(61)->minutes();
+    $this->get('/protected')->assertRedirect(route(OidcConfig::routeName('login')));
 });
 
 it('expires a token-mode login after the access token lifetime passes', function () {
@@ -87,6 +102,7 @@ it('clears the sign-in keys when the bootstrapper rejects the user', function (s
     expect(session()->has(OidcConfig::principalSessionKey()))->toBeFalse();
     expect(session()->has(OidcConfig::idTokenSessionKey()))->toBeFalse();
     expect(session()->has(OidcConfig::expiresAtSessionKey()))->toBeFalse();
+    expect(session()->has(OidcConfig::authenticatedAtSessionKey()))->toBeFalse();
     expect(session()->has('okta.email'))->toBeFalse();
     expect(session()->has(Auth::guard()->getName()))->toBeFalse();
     $this->get('/protected')->assertRedirect(route(OidcConfig::routeName('login')));

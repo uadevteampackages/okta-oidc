@@ -370,11 +370,12 @@ After a successful login, the following session keys are available:
 | `username` | Controller | The resolved principal |
 | `okta.id_token` | Controller | JWT ID token (used for federated logout) |
 | `okta.session_expires_at` | Controller | ISO 8601 access token expiration timestamp (see [Session Expiry](#session-expiry)) |
+| `okta.authenticated_at` | Controller | ISO 8601 sign-in time, for `session_max_lifetime` |
 | `okta.name` | SessionUserBootstrapper | User's display name |
 | `okta.email` | SessionUserBootstrapper | User's email address |
 | `okta.raw_claims` | SessionUserBootstrapper | Full array of OIDC claims |
 
-The first three are always set by the controller. The rest depend on your `session_claims` config and which bootstrapper you're using.
+The first four are set by the controller. The rest depend on your `session_claims` config and which bootstrapper you're using.
 
 Session keys are configurable:
 
@@ -399,20 +400,26 @@ the token's expiry and let Laravel's session decide:
 ```dotenv
 OKTA_OIDC_SESSION_EXPIRY=app
 SESSION_LIFETIME=120   # minutes of inactivity before the session ends
+OKTA_OIDC_SESSION_MAX_LIFETIME=600   # minutes from sign-in, however active (default 600)
 ```
 
 | `session_expiry` | Session ends |
 |---|---|
 | `token` (default) | When the access token expires, measured from sign-in, or earlier if Laravel's session expires first |
-| `app` | When Laravel's session expires: `SESSION_LIFETIME` minutes after the last request |
+| `app` | When Laravel's session expires (`SESSION_LIFETIME` minutes after the last request), or at `session_max_lifetime` minutes after sign-in, whichever comes first |
 
 Things to know about `app`:
 
-- There is no absolute cap. An active user (including a page with `wire:poll` left open)
-  stays signed in indefinitely.
+- `session_max_lifetime` (default 600 minutes, 10 hours) is an absolute limit from sign-in.
+  An active user, or a page with `wire:poll` left open, still goes back through Okta once
+  it passes. That re-checks the account and refreshes stored claims, and is usually silent
+  while the Okta session is alive. A form or Livewire request sent just after the limit
+  gets the expired-session response, like any expired session. Set
+  `OKTA_OIDC_SESSION_MAX_LIFETIME=0` to remove the limit.
 - Changes in Okta are not picked up until the session ends. That includes a deactivated
   user, and claims stored at sign-in (`okta.raw_claims`, groups), which stay as they were.
-  A deactivated user with a polling page open is never signed out.
+- Sessions created before `okta.authenticated_at` existed have no sign-in time, so with a
+  limit set they go back through Okta once on the first request after upgrading.
 - Once Laravel's session itself has expired, a form post either fails Laravel's CSRF check
   with a `419` or, when Laravel accepts it as same-origin, reaches this middleware and
   gets the expired-session response for its request type (the expired page for an HTML
@@ -481,7 +488,9 @@ Publish with `php artisan vendor:publish --tag=okta-oidc-config`.
 | `session_keys.principal` | `'username'` | Session key for principal |
 | `session_keys.id_token` | `'okta.id_token'` | Session key for ID token |
 | `session_keys.expires_at` | `'okta.session_expires_at'` | Session key for expiry |
+| `session_keys.authenticated_at` | `'okta.authenticated_at'` | Session key for sign-in time |
 | `session_expiry` | `env('OKTA_OIDC_SESSION_EXPIRY', 'token')` | `token` ends the session with the access token; `app` uses Laravel's session lifetime |
+| `session_max_lifetime` | `env('OKTA_OIDC_SESSION_MAX_LIFETIME', 600)` | Minutes from sign-in before an `app` session must re-authenticate; `0` removes the limit |
 | `session_claims` | See above | Claim-to-session mapping |
 | `redirects.after_login` | `'/'` | Redirect after login |
 | `redirects.after_logout` | `null` | Redirect after logout |
