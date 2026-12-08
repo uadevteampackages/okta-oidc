@@ -430,12 +430,14 @@ Things to know about `app`:
       ->middleware(['web', 'okta-oidc.auth']));
   ```
 
-  Then check that `php artisan route:list --name=livewire.update` shows exactly one
-  update route and that it has `okta-oidc.auth`. A second route alongside Livewire's
-  default one would leave the default unprotected. That route serves every Livewire
-  component, so only do this when all Livewire pages require sign-in. Persistent middleware is not a substitute: depending on the Livewire
-  version it ignores the middleware's response or replays the page's GET, which sends a
-  background poll toward Okta instead of to the expired page.
+  Then run `php artisan route:list -v --name=livewire.update` and check that it shows
+  exactly one update route and that its middleware includes `EnsureOidcSession`. Without
+  `-v` the middleware isn't listed. A second route alongside Livewire's default one would
+  leave the default unprotected. That route serves every Livewire component, so only do
+  this when all Livewire pages require sign-in. Persistent middleware is not a
+  substitute: depending on the Livewire version it ignores the middleware's response or
+  replays the page's GET, which sends a background poll toward Okta instead of to the
+  expired page.
 - Changes in Okta are not picked up until the session ends. That includes a deactivated
   user, and claims stored at sign-in (`okta.raw_claims`, groups), which stay as they were.
 - Sessions created before `okta.authenticated_at` existed have no sign-in time, so with a

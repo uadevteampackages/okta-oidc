@@ -56,7 +56,7 @@ return [
     // Absolute limit, in minutes from sign-in, for 'app' sessions, however active the
     // user is. Past it the next request goes back through Okta. 0 removes the limit;
     // values above a year (525600) are capped at a year.
-    // Ignored in 'token' mode, where the token expiry is already a shorter limit.
+    // Ignored in 'token' mode, where the token expiry already sets an absolute limit.
     'session_max_lifetime' => env('OKTA_OIDC_SESSION_MAX_LIFETIME', 600),
 
     'session_claims' => [
