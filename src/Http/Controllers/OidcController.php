@@ -241,6 +241,9 @@ class OidcController extends Controller
         if ($guard instanceof SessionGuard) {
             $request->session()->forget($guard->getName());
             Cookie::queue(Cookie::forget($guard->getRecallerName()));
+            // Also drop it from this request, so a later Auth::id() (the exception
+            // handler's log context, an @auth error view) cannot log back in from it.
+            $request->cookies->remove($guard->getRecallerName());
             $guard->forgetUser();
         }
     }

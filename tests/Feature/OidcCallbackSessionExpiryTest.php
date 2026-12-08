@@ -198,10 +198,12 @@ describe('guard cleanup on a rejected sign-in', function () {
         $response = $this->withSession([
             OidcConfig::principalSessionKey() => 'jdoe',
             Auth::guard()->getName() => $this->user->getAuthIdentifier(),
-        ])->get(route(OidcConfig::routeName('callback')));
+        ])->withCookie(Auth::guard()->getRecallerName(), 'remember-me')
+            ->get(route(OidcConfig::routeName('callback')));
 
         $response->assertForbidden();
         $response->assertCookieExpired(Auth::guard()->getRecallerName());
+        expect(request()->cookies->has(Auth::guard()->getRecallerName()))->toBeFalse();
         expect(Auth::hasUser())->toBeFalse();
         expect(session()->has(Auth::guard()->getName()))->toBeFalse();
     });
