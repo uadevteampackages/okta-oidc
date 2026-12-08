@@ -53,18 +53,26 @@ class OidcConfig
     }
 
     /**
-     * Minutes an 'app' session may last from sign-in, or null for no limit. A missing
-     * key (an older published config) uses the 10 hour default; 0 or less disables it.
+     * Minutes an 'app' session may last from sign-in, or null for no limit. Only a
+     * whole number of 0 or less disables it; anything else that isn't a whole number
+     * (a typo, '10h', a boolean, a missing key) uses the 10 hour default, so a bad
+     * value can't quietly remove the limit.
      */
     public static function sessionMaxLifetime(): ?int
     {
         $minutes = config('okta-oidc.session_max_lifetime', 600);
 
-        if ($minutes === null || $minutes === '') {
+        if (! is_int($minutes) && ! is_string($minutes)) {
             return 600;
         }
 
-        return (int) $minutes > 0 ? (int) $minutes : null;
+        $parsed = filter_var(trim((string) $minutes), FILTER_VALIDATE_INT);
+
+        if ($parsed === false) {
+            return 600;
+        }
+
+        return $parsed > 0 ? $parsed : null;
     }
 
     /**

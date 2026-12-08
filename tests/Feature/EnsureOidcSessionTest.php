@@ -249,3 +249,36 @@ it('ignores session_max_lifetime in token mode', function () {
         OidcConfig::authenticatedAtSessionKey() => now()->subHours(11)->toIso8601String(),
     ])->get('/protected')->assertOk();
 });
+
+it('ends an app session exactly at the limit', function () {
+    config()->set('okta-oidc.session_expiry', 'app');
+    $this->freezeTime();
+
+    $this->withSession([
+        OidcConfig::principalSessionKey() => 'jdoe',
+        OidcConfig::expiresAtSessionKey() => now()->toIso8601String(),
+        OidcConfig::authenticatedAtSessionKey() => now()->subMinutes(600)->toIso8601String(),
+    ])->get('/protected')
+        ->assertRedirect(route(OidcConfig::routeName('login')));
+});
+
+it('treats an unreadable sign-in time as expired', function () {
+    config()->set('okta-oidc.session_expiry', 'app');
+
+    $this->withSession([
+        OidcConfig::principalSessionKey() => 'jdoe',
+        OidcConfig::expiresAtSessionKey() => now()->toIso8601String(),
+        OidcConfig::authenticatedAtSessionKey() => 'unknown',
+    ])->get('/protected')
+        ->assertRedirect(route(OidcConfig::routeName('login')));
+});
+
+it('does not need a sign-in time when the limit is off', function () {
+    config()->set('okta-oidc.session_expiry', 'app');
+    config()->set('okta-oidc.session_max_lifetime', 0);
+
+    $this->withSession([
+        OidcConfig::principalSessionKey() => 'jdoe',
+        OidcConfig::expiresAtSessionKey() => now()->toIso8601String(),
+    ])->get('/protected')->assertOk();
+});

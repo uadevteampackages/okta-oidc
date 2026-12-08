@@ -384,6 +384,7 @@ Session keys are configurable:
     'principal'  => 'username',
     'id_token'   => 'okta.id_token',
     'expires_at' => 'okta.session_expires_at',
+    'authenticated_at' => 'okta.authenticated_at',
 ],
 ```
 
@@ -412,14 +413,20 @@ Things to know about `app`:
 
 - `session_max_lifetime` (default 600 minutes, 10 hours) is an absolute limit from sign-in.
   An active user, or a page with `wire:poll` left open, still goes back through Okta once
-  it passes. That re-checks the account and refreshes stored claims, and is usually silent
-  while the Okta session is alive. A form or Livewire request sent just after the limit
-  gets the expired-session response, like any expired session. Set
-  `OKTA_OIDC_SESSION_MAX_LIFETIME=0` to remove the limit.
+  it passes. That re-checks the account and replaces the stored `session_claims` (a claim
+  Okta no longer sends is removed), and is usually silent while the Okta session is alive.
+  A form or Livewire request sent just after the limit gets the expired-session response,
+  like any expired session. Set `OKTA_OIDC_SESSION_MAX_LIFETIME=0` to remove the limit.
+  The value must be a whole number of minutes; anything else uses the 600 default.
+- Livewire update requests (including `wire:poll`) don't run a page's route middleware.
+  For the limit to apply to them, register the middleware as Livewire persistent
+  middleware (`Livewire::addPersistentMiddleware([EnsureOidcSession::class])`) or put
+  `okta-oidc.auth` on Livewire's update route.
 - Changes in Okta are not picked up until the session ends. That includes a deactivated
   user, and claims stored at sign-in (`okta.raw_claims`, groups), which stay as they were.
 - Sessions created before `okta.authenticated_at` existed have no sign-in time, so with a
-  limit set they go back through Okta once on the first request after upgrading.
+  limit set they end on the first request after upgrading: a page load goes back through
+  Okta, and a form or Livewire request gets the expired-session response.
 - Once Laravel's session itself has expired, a form post either fails Laravel's CSRF check
   with a `419` or, when Laravel accepts it as same-origin, reaches this middleware and
   gets the expired-session response for its request type (the expired page for an HTML

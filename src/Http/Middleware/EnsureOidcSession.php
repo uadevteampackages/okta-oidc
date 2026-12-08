@@ -2,13 +2,14 @@
 
 namespace Ua\LaravelOktaOidc\Http\Middleware;
 
-use Carbon\Carbon;
 use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Date;
 use Symfony\Component\HttpFoundation\Response;
+use Throwable;
 use Ua\LaravelOktaOidc\Auth\OidcGuardUser;
 use Ua\LaravelOktaOidc\Http\Concerns\RespondsToInertia;
 use Ua\LaravelOktaOidc\Support\OidcConfig;
@@ -118,6 +119,12 @@ class EnsureOidcSession
             return false;
         }
 
-        return now()->lt(Carbon::parse($authenticatedAt)->addMinutes($maxMinutes));
+        try {
+            $limit = Date::parse($authenticatedAt)->addMinutes($maxMinutes);
+        } catch (Throwable) {
+            return false;
+        }
+
+        return now()->lt($limit);
     }
 }

@@ -70,6 +70,31 @@ it('sends an active app-session login back through Okta after 10 hours', functio
 
     $this->travel(61)->minutes();
     $this->get('/protected')->assertRedirect(route(OidcConfig::routeName('login')));
+
+    // Signing in again as the same person starts a fresh 10 hours.
+    fakeOktaCallback();
+    $this->get(route(OidcConfig::routeName('callback')))->assertRedirect();
+    $this->get('/protected')->assertOk();
+
+    $this->travel(9)->hours();
+    $this->get('/protected')->assertOk();
+});
+
+it('drops a claim Okta no longer sends when the same person signs in again', function () {
+    config()->set('okta-oidc.session_claims', ['okta.groups' => 'groups', 'okta.email' => 'getEmail']);
+
+    $this->withSession([
+        OidcConfig::principalSessionKey() => 'jdoe',
+        'okta.groups' => ['admins'],
+        'app.filter' => 'kept',
+    ]);
+    fakeOktaCallback();
+
+    $this->get(route(OidcConfig::routeName('callback')))->assertRedirect();
+
+    expect(session()->has('okta.groups'))->toBeFalse();
+    expect(session('okta.email'))->toBe('jdoe@example.edu');
+    expect(session('app.filter'))->toBe('kept');
 });
 
 it('expires a token-mode login after the access token lifetime passes', function () {

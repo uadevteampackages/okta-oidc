@@ -131,10 +131,16 @@ it('returns a configured session_max_lifetime from an env string', function () {
     expect(OidcConfig::sessionMaxLifetime())->toBe(120);
 });
 
-it('uses the default session_max_lifetime for an empty value', function () {
-    config()->set('okta-oidc.session_max_lifetime', '');
+it('uses the default session_max_lifetime for a value that is not a whole number', function (mixed $value) {
+    config()->set('okta-oidc.session_max_lifetime', $value);
 
     expect(OidcConfig::sessionMaxLifetime())->toBe(600);
+})->with([null, '', '   ', 'abc', 'ten', '10h', '0.5', 1.5, true, false]);
+
+it('accepts a whole-number session_max_lifetime with surrounding spaces', function () {
+    config()->set('okta-oidc.session_max_lifetime', ' 120 ');
+
+    expect(OidcConfig::sessionMaxLifetime())->toBe(120);
 });
 
 it('removes the session_max_lifetime limit for 0 or less', function (mixed $value) {
@@ -142,3 +148,13 @@ it('removes the session_max_lifetime limit for 0 or less', function (mixed $valu
 
     expect(OidcConfig::sessionMaxLifetime())->toBeNull();
 })->with([0, '0', -5]);
+
+it('returns the configured authenticated_at session key', function () {
+    config()->set('okta-oidc.session_keys.authenticated_at', 'custom.signed_in');
+
+    expect(OidcConfig::authenticatedAtSessionKey())->toBe('custom.signed_in');
+});
+
+it('defaults the authenticated_at session key', function () {
+    expect(OidcConfig::authenticatedAtSessionKey())->toBe('okta.authenticated_at');
+});
