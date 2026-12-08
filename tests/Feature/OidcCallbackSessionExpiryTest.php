@@ -7,6 +7,7 @@
  */
 
 use Illuminate\Auth\Events\Authenticated;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Auth\Events\Logout;
 use Illuminate\Auth\GenericUser;
@@ -226,6 +227,31 @@ describe('guard cleanup on a rejected sign-in', function () {
 
         expect(session()->has(Auth::guard()->getName()))->toBeFalse();
         $this->getJson('/app-auth')->assertUnauthorized();
+    });
+
+    it('still clears the guard when reporting the cleanup failure also fails', function () {
+        Event::listen(Authenticated::class, fn () => throw new RuntimeException('user provider failed'));
+        app(ExceptionHandler::class)->reportable(function (RuntimeException $e) {
+            if ($e->getMessage() === 'user provider failed') {
+                throw new LogicException('reporter failed');
+            }
+        });
+        app()->instance(UserBootstrapper::class, new class implements UserBootstrapper
+        {
+            public function bootstrap(Request $request, string $principal, object $oidcUser): void
+            {
+                abort(403);
+            }
+        });
+        fakeOktaCallback();
+
+        $this->withSession([
+            OidcConfig::principalSessionKey() => 'jdoe',
+            Auth::guard()->getName() => $this->user->getAuthIdentifier(),
+        ])->get(route(OidcConfig::routeName('callback')))->assertForbidden();
+
+        expect(Auth::hasUser())->toBeFalse();
+        expect(session()->has(Auth::guard()->getName()))->toBeFalse();
     });
 });
 

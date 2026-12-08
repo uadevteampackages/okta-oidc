@@ -221,22 +221,24 @@ class OidcController extends Controller
      * Log out the default guard after a rejected sign-in. The user may be held only
      * in the session (an earlier sign-in, or an Auth::login() whose Login listener
      * threw), so check() rather than hasUser(). Cleanup must not replace the
-     * bootstrapper's exception, so failures are reported and the session guard's key
-     * and remember-me cookie are removed directly as a fallback.
+     * bootstrapper's exception: the session guard's key and remember-me cookie are
+     * always removed directly, and any failure is reported only after that, with a
+     * failing reporter ignored.
      */
     private function logOutDefaultGuard(Request $request): void
     {
-        $guard = rescue(fn () => Auth::guard());
+        $guard = null;
+        $failure = null;
 
-        if (! $guard instanceof StatefulGuard) {
-            return;
-        }
+        try {
+            $guard = Auth::guard();
 
-        rescue(function () use ($guard) {
-            if ($guard->check()) {
+            if ($guard instanceof StatefulGuard && $guard->check()) {
                 $guard->logout();
             }
-        });
+        } catch (Throwable $e) {
+            $failure = $e;
+        }
 
         if ($guard instanceof SessionGuard) {
             $request->session()->forget($guard->getName());
@@ -245,6 +247,14 @@ class OidcController extends Controller
             // handler's log context, an @auth error view) cannot log back in from it.
             $request->cookies->remove($guard->getRecallerName());
             $guard->forgetUser();
+        }
+
+        if ($failure !== null) {
+            try {
+                report($failure);
+            } catch (Throwable) {
+                // A failing reporter must not replace the bootstrapper's exception.
+            }
         }
     }
 
