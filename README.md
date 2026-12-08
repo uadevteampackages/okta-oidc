@@ -54,7 +54,7 @@ When a user hits a protected route:
      the session data and rotates the session ID. Otherwise (a different person, or no
      principal yet) the whole session is **invalidated**, so nothing an app cached for the
      previous user survives
-   - Stores the principal, ID token, and expiration in the session
+   - Stores the principal, ID token, expiration, and sign-in time in the session
    - Runs a **UserBootstrapper** to perform any additional setup (session claims, database user, etc.)
    - Redirects back to the originally requested page
 
@@ -196,7 +196,9 @@ Then reference it in config:
 
 ## User Bootstrappers
 
-A **UserBootstrapper** runs after authentication to perform app-specific setup — storing claims in the session, creating database records, calling `Auth::login()`, etc. The bootstrapper is called after the core session keys (principal, ID token, expiration) are already stored.
+A **UserBootstrapper** runs after authentication to perform app-specific setup — storing claims in the session, creating database records, calling `Auth::login()`, etc. The bootstrapper is called after the core session keys (principal, ID token, expiration, sign-in time) are already stored.
+
+If `bootstrap()` throws (including `abort()` or an `HttpResponseException` redirect), the sign-in is undone: the core keys and `session_claims` keys are removed, the default guard is logged out (including a login left from an earlier sign-in), and the exception is rethrown. Don't throw to redirect a user who should stay signed in, and point a thrown redirect at a page outside `okta-oidc.auth`, or the user loops through Okta and back.
 
 ### Built-in Bootstrappers
 
@@ -367,12 +369,13 @@ After a successful login, the following session keys are available:
 |-------------|--------|-------------|
 | `username` | Controller | The resolved principal |
 | `okta.id_token` | Controller | JWT ID token (used for federated logout) |
-| `okta.session_expires_at` | Controller | ISO 8601 expiration timestamp |
+| `okta.session_expires_at` | Controller | ISO 8601 access token expiration timestamp (see [Session Expiry](#session-expiry)) |
+| `okta.authenticated_at` | Controller | ISO 8601 sign-in time, for `session_max_lifetime` |
 | `okta.name` | SessionUserBootstrapper | User's display name |
 | `okta.email` | SessionUserBootstrapper | User's email address |
 | `okta.raw_claims` | SessionUserBootstrapper | Full array of OIDC claims |
 
-The first three are always set by the controller. The rest depend on your `session_claims` config and which bootstrapper you're using.
+The first four are set by the controller. The rest depend on your `session_claims` config and which bootstrapper you're using.
 
 Session keys are configurable:
 
@@ -381,8 +384,73 @@ Session keys are configurable:
     'principal'  => 'username',
     'id_token'   => 'okta.id_token',
     'expires_at' => 'okta.session_expires_at',
+    'authenticated_at' => 'okta.authenticated_at',
 ],
 ```
+
+## Session Expiry
+
+By default an OIDC session ends when the access token expires (`expires_in`, 1 hour on a
+default Okta authorization server). That is a fixed cutoff from sign-in: activity does not
+extend it. Page loads after that point re-authenticate with Okta, usually without a prompt,
+but a form or Livewire request sent after it lands on the expired page and its input is lost.
+
+Apps that only use Okta for sign-in (and never call an API with the access token) can ignore
+the token's expiry and let Laravel's session decide:
+
+```dotenv
+OKTA_OIDC_SESSION_EXPIRY=app
+SESSION_LIFETIME=120   # minutes of inactivity before the session ends
+OKTA_OIDC_SESSION_MAX_LIFETIME=600   # minutes from sign-in, however active (default 600)
+```
+
+| `session_expiry` | Session ends |
+|---|---|
+| `token` (default) | When the access token expires, measured from sign-in, or earlier if Laravel's session expires first |
+| `app` | When Laravel's session expires (`SESSION_LIFETIME` minutes after the last request), or at `session_max_lifetime` minutes after sign-in, whichever comes first |
+
+Things to know about `app`:
+
+- `session_max_lifetime` (default 600 minutes, 10 hours) is an absolute limit from sign-in.
+  An active user, or a page with `wire:poll` left open, still goes back through Okta once
+  it passes. That re-checks the account and replaces the stored `session_claims` (a claim
+  Okta no longer sends is removed), and is usually silent while the Okta session is alive.
+  A form or Livewire request sent just after the limit gets the expired-session response,
+  like any expired session. Set `OKTA_OIDC_SESSION_MAX_LIFETIME=0` to remove the limit.
+  The value must be a whole number of minutes; anything else uses the 600 default, and
+  values above a year (525600) are capped at a year.
+- Livewire update requests (including `wire:poll`) don't run a page's route middleware.
+  For the limit to apply to them, put `okta-oidc.auth` on Livewire's update route with
+  `Livewire::setUpdateRoute()`, in a service provider's `boot()`. Follow Livewire's
+  "customizing the update endpoint" docs for your version (Livewire 4 passes the path to
+  use as a second argument; Livewire 3 uses `/livewire/update`):
+
+  ```php
+  Livewire::setUpdateRoute(fn ($handle, $path = '/livewire/update') => Route::post($path, $handle)
+      ->middleware(['web', 'okta-oidc.auth']));
+  ```
+
+  Then run `php artisan route:list -v --name=livewire.update` and check that it shows
+  exactly one update route and that its middleware includes `EnsureOidcSession`. Without
+  `-v` the middleware isn't listed. A second route alongside Livewire's default one would
+  leave the default unprotected. That route serves every Livewire component, so only do
+  this when all Livewire pages require sign-in. Persistent middleware is not a
+  substitute: depending on the Livewire version it ignores the middleware's response or
+  replays the page's GET, which sends a background poll toward Okta instead of to the
+  expired page.
+- Changes in Okta are not picked up until the session ends. That includes a deactivated
+  user, and claims stored at sign-in (`okta.raw_claims`, groups), which stay as they were.
+- Sessions created before `okta.authenticated_at` existed have no sign-in time, so with a
+  limit set they end on the first request after upgrading: a page load goes back through
+  Okta, and a form or Livewire request gets the expired-session response.
+- Once Laravel's session itself has expired, a form post either fails Laravel's CSRF check
+  with a `419` or, when Laravel accepts it as same-origin, reaches this middleware and
+  gets the expired-session response for its request type (the expired page for an HTML
+  form; see [Middleware Behavior](#middleware-behavior)). Either way the input is lost,
+  as with any Laravel app.
+- `okta.session_expires_at` is still stored and must be present (only the callback writes
+  it); its time is just not enforced.
+- The value is case-insensitive; anything other than `app` uses `token`.
 
 ## Middleware Behavior
 
@@ -443,6 +511,9 @@ Publish with `php artisan vendor:publish --tag=okta-oidc-config`.
 | `session_keys.principal` | `'username'` | Session key for principal |
 | `session_keys.id_token` | `'okta.id_token'` | Session key for ID token |
 | `session_keys.expires_at` | `'okta.session_expires_at'` | Session key for expiry |
+| `session_keys.authenticated_at` | `'okta.authenticated_at'` | Session key for sign-in time |
+| `session_expiry` | `env('OKTA_OIDC_SESSION_EXPIRY', 'token')` | `token` ends the session with the access token; `app` uses Laravel's session lifetime |
+| `session_max_lifetime` | `env('OKTA_OIDC_SESSION_MAX_LIFETIME', 600)` | Minutes from sign-in before an `app` session must re-authenticate; `0` removes the limit |
 | `session_claims` | See above | Claim-to-session mapping |
 | `redirects.after_login` | `'/'` | Redirect after login |
 | `redirects.after_logout` | `null` | Redirect after logout |

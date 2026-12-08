@@ -47,6 +47,50 @@ class OidcConfig
         return config('okta-oidc.session_keys.expires_at', 'okta.session_expires_at');
     }
 
+    public static function authenticatedAtSessionKey(): string
+    {
+        return config('okta-oidc.session_keys.authenticated_at', 'okta.authenticated_at');
+    }
+
+    /**
+     * Minutes an 'app' session may last from sign-in, or null for no limit. Only a
+     * whole number of 0 or less disables it; anything else that isn't a whole number
+     * (a typo, '10h', a boolean, a missing key) uses the 10 hour default, so a bad
+     * value can't quietly remove the limit. Values above a year are capped at a year.
+     */
+    public static function sessionMaxLifetime(): ?int
+    {
+        $minutes = config('okta-oidc.session_max_lifetime', 600);
+
+        if (! is_int($minutes) && ! is_string($minutes)) {
+            return 600;
+        }
+
+        $parsed = filter_var(trim((string) $minutes), FILTER_VALIDATE_INT);
+
+        if ($parsed === false) {
+            return 600;
+        }
+
+        if ($parsed <= 0) {
+            return null;
+        }
+
+        // Cap at a year: a huge value would overflow the date math and put the limit
+        // before sign-in, sending every request back through Okta.
+        return min($parsed, 525600);
+    }
+
+    /**
+     * True when the session should outlive the access token and end only when
+     * Laravel's own session does. Any value other than 'app' (case-insensitive)
+     * keeps the token expiry.
+     */
+    public static function expiresWithAppSession(): bool
+    {
+        return strtolower(trim((string) config('okta-oidc.session_expiry', 'token'))) === 'app';
+    }
+
     public static function afterLoginRedirect(): string
     {
         return config('okta-oidc.redirects.after_login', '/');

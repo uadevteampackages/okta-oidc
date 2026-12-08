@@ -4,9 +4,13 @@ namespace Ua\LaravelOktaOidc\Http\Controllers;
 
 use GuzzleHttp\Exception\ClientException;
 use GuzzleHttp\Exception\TransferException;
+use Illuminate\Auth\SessionGuard;
+use Illuminate\Contracts\Auth\StatefulGuard;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
@@ -15,6 +19,7 @@ use Laravel\Socialite\Two\AbstractProvider;
 use Laravel\Socialite\Two\InvalidStateException;
 use SocialiteProviders\Okta\Provider as OktaProvider;
 use Symfony\Component\HttpFoundation\Response;
+use Throwable;
 use Ua\LaravelOktaOidc\Contracts\PrincipalResolver;
 use Ua\LaravelOktaOidc\Contracts\UserBootstrapper;
 use Ua\LaravelOktaOidc\Http\Concerns\RespondsToInertia;
@@ -112,8 +117,11 @@ class OidcController extends Controller
         if ($previousPrincipal === $principal) {
             // The same person re-authenticating, typically after the token expired.
             // Keep their app state (forms, filters, cached lookups) and only rotate
-            // the session ID.
-            $request->session()->regenerate();
+            // the session ID. Drop the stored claims, though: the bootstrapper only
+            // writes claims that are filled, so a group Okta no longer sends would
+            // otherwise survive the re-check.
+            $request->session()->regenerate(true);
+            $request->session()->forget(array_keys(OidcConfig::sessionClaims()));
         } else {
             // A different person, or a session with no principal at all. Nothing in
             // it may carry over: apps cache user-keyed data in the session, and
@@ -129,6 +137,8 @@ class OidcController extends Controller
             $request->session()->put(OidcConfig::idTokenSessionKey(), $oidcUser->id_token);
         }
 
+        $request->session()->put(OidcConfig::authenticatedAtSessionKey(), now()->toIso8601String());
+
         if (filled($oidcUser->expiresIn ?? null)) { // @phpstan-ignore nullCoalesce.property
             $request->session()->put(
                 OidcConfig::expiresAtSessionKey(),
@@ -136,7 +146,25 @@ class OidcController extends Controller
             );
         }
 
-        $userBootstrapper->bootstrap($request, $principal, $oidcUser);
+        try {
+            $userBootstrapper->bootstrap($request, $principal, $oidcUser);
+        } catch (Throwable $e) {
+            // The session keys are written before the bootstrapper so it can read
+            // them. If it rejects the user (abort(403)) or fails, undo the sign-in:
+            // otherwise the saved session would still pass the okta-oidc.auth
+            // middleware, or Laravel's auth middleware after an Auth::login().
+            $request->session()->forget([
+                OidcConfig::principalSessionKey(),
+                OidcConfig::idTokenSessionKey(),
+                OidcConfig::expiresAtSessionKey(),
+                OidcConfig::authenticatedAtSessionKey(),
+                ...array_keys(OidcConfig::sessionClaims()),
+            ]);
+
+            $this->logOutDefaultGuard($request);
+
+            throw $e;
+        }
 
         return redirect()->to($intendedUrl);
     }
@@ -193,6 +221,47 @@ class OidcController extends Controller
             'message' => config('okta-oidc.messages.logged_out'),
             'loginUrl' => route(OidcConfig::routeName('login')),
         ]);
+    }
+
+    /**
+     * Log out the default guard after a rejected sign-in. The user may be held only
+     * in the session (an earlier sign-in, or an Auth::login() whose Login listener
+     * threw), so check() rather than hasUser(). Cleanup must not replace the
+     * bootstrapper's exception: the session guard's key and remember-me cookie are
+     * always removed directly, and any failure is reported only after that, with a
+     * failing reporter ignored.
+     */
+    private function logOutDefaultGuard(Request $request): void
+    {
+        $guard = null;
+        $failure = null;
+
+        try {
+            $guard = Auth::guard();
+
+            if ($guard instanceof StatefulGuard && $guard->check()) {
+                $guard->logout();
+            }
+        } catch (Throwable $e) {
+            $failure = $e;
+        }
+
+        if ($guard instanceof SessionGuard) {
+            $request->session()->forget($guard->getName());
+            Cookie::queue(Cookie::forget($guard->getRecallerName()));
+            // Also drop it from this request, so a later Auth::id() (the exception
+            // handler's log context, an @auth error view) cannot log back in from it.
+            $request->cookies->remove($guard->getRecallerName());
+            $guard->forgetUser();
+        }
+
+        if ($failure !== null) {
+            try {
+                report($failure);
+            } catch (Throwable) {
+                // A failing reporter must not replace the bootstrapper's exception.
+            }
+        }
     }
 
     /**

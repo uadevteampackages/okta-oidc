@@ -44,7 +44,20 @@ return [
         'principal' => 'username',
         'id_token' => 'okta.id_token',
         'expires_at' => 'okta.session_expires_at',
+        'authenticated_at' => 'okta.authenticated_at',
     ],
+
+    // What ends an OIDC session:
+    //  'token' - the access token's lifetime (expires_in), a fixed cutoff from sign-in.
+    //  'app'   - ignore the token's expiry; the session lasts as long as Laravel's
+    //            session does (SESSION_LIFETIME, an idle timeout reset on every request).
+    'session_expiry' => env('OKTA_OIDC_SESSION_EXPIRY', 'token'),
+
+    // Absolute limit, in minutes from sign-in, for 'app' sessions, however active the
+    // user is. Past it the next request goes back through Okta. 0 removes the limit;
+    // values above a year (525600) are capped at a year.
+    // Ignored in 'token' mode, where the token expiry already sets an absolute limit.
+    'session_max_lifetime' => env('OKTA_OIDC_SESSION_MAX_LIFETIME', 600),
 
     'session_claims' => [
         'okta.name' => 'getName',

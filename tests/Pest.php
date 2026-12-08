@@ -2,6 +2,9 @@
 
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Http\Request;
+use Laravel\Socialite\Facades\Socialite;
+use Laravel\Socialite\Two\AbstractProvider;
+use Laravel\Socialite\Two\User as SocialiteUser;
 use Ua\LaravelOktaOidc\Tests\TestCase;
 
 uses(TestCase::class)->in('Feature', 'Unit');
@@ -48,4 +51,21 @@ function makeOidcUser(
             return $this->raw;
         }
     };
+}
+
+/**
+ * Make the Okta driver return a signed-in user without contacting Okta.
+ */
+function fakeOktaCallback(int $expiresIn = 3600): void
+{
+    $user = (new SocialiteUser)
+        ->setRaw(['preferred_username' => 'JDoe@example.edu'])
+        ->map(['id' => '00u1', 'name' => 'Jane Doe', 'email' => 'jdoe@example.edu', 'id_token' => 'fake-id-token'])
+        ->setExpiresIn($expiresIn);
+
+    $provider = Mockery::mock(AbstractProvider::class);
+    $provider->shouldReceive('scopes')->andReturnSelf();
+    $provider->shouldReceive('user')->andReturn($user);
+
+    Socialite::shouldReceive('driver')->andReturn($provider);
 }
