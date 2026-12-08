@@ -415,7 +415,8 @@ Things to know about `app`:
   A deactivated user with a polling page open is never signed out.
 - Once Laravel's session itself has expired, a form post either fails Laravel's CSRF check
   with a `419` or, when Laravel accepts it as same-origin, reaches this middleware and
-  goes to the expired page. Either way the input is lost, as with any Laravel app.
+  gets the expired-session response for its request type (the expired page for an HTML
+  form; see [Middleware Behavior](#middleware-behavior)). Either way the input is lost, as with any Laravel app.
 - `okta.session_expires_at` is still stored and must be present (only the callback writes
   it); its time is just not enforced.
 - The value is case-insensitive; anything other than `app` uses `token`.

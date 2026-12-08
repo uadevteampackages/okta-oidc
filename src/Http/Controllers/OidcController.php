@@ -10,6 +10,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
@@ -221,7 +222,7 @@ class OidcController extends Controller
      * in the session (an earlier sign-in, or an Auth::login() whose Login listener
      * threw), so check() rather than hasUser(). Cleanup must not replace the
      * bootstrapper's exception, so failures are reported and the session guard's key
-     * is removed directly as a fallback.
+     * and remember-me cookie are removed directly as a fallback.
      */
     private function logOutDefaultGuard(Request $request): void
     {
@@ -239,6 +240,7 @@ class OidcController extends Controller
 
         if ($guard instanceof SessionGuard) {
             $request->session()->forget($guard->getName());
+            Cookie::queue(Cookie::forget($guard->getRecallerName()));
             $guard->forgetUser();
         }
     }

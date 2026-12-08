@@ -6,6 +6,7 @@
  * session_expiry=app the middleware stops enforcing the time.
  */
 
+use Illuminate\Auth\Events\Authenticated;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Auth\Events\Logout;
 use Illuminate\Auth\GenericUser;
@@ -176,10 +177,33 @@ describe('guard cleanup on a rejected sign-in', function () {
         fakeOktaCallback();
 
         $this->get(route(OidcConfig::routeName('callback')))->assertForbidden();
+        expect(Auth::hasUser())->toBeFalse();
         Auth::forgetGuards();
 
         expect(session()->has(Auth::guard()->getName()))->toBeFalse();
         $this->getJson('/app-auth')->assertUnauthorized();
+    });
+
+    it('falls back to clearing the guard session key and remember-me cookie when check() fails', function () {
+        Event::listen(Authenticated::class, fn () => throw new RuntimeException('user provider failed'));
+        app()->instance(UserBootstrapper::class, new class implements UserBootstrapper
+        {
+            public function bootstrap(Request $request, string $principal, object $oidcUser): void
+            {
+                abort(403);
+            }
+        });
+        fakeOktaCallback();
+
+        $response = $this->withSession([
+            OidcConfig::principalSessionKey() => 'jdoe',
+            Auth::guard()->getName() => $this->user->getAuthIdentifier(),
+        ])->get(route(OidcConfig::routeName('callback')));
+
+        $response->assertForbidden();
+        $response->assertCookieExpired(Auth::guard()->getRecallerName());
+        expect(Auth::hasUser())->toBeFalse();
+        expect(session()->has(Auth::guard()->getName()))->toBeFalse();
     });
 
     it('logs out a Laravel login whose Login event listener threw', function () {
@@ -201,4 +225,20 @@ describe('guard cleanup on a rejected sign-in', function () {
         expect(session()->has(Auth::guard()->getName()))->toBeFalse();
         $this->getJson('/app-auth')->assertUnauthorized();
     });
+});
+
+it('destroys the old session record when the same principal signs in again', function () {
+    fakeOktaCallback();
+
+    $this->withSession([OidcConfig::principalSessionKey() => 'jdoe', 'app.data' => 'kept']);
+    session()->save();
+    $oldId = session()->getId();
+
+    $this->withCookie(config('session.cookie'), $oldId)
+        ->get(route(OidcConfig::routeName('callback')))
+        ->assertRedirect();
+
+    expect(session()->getId())->not->toBe($oldId);
+    expect(session('app.data'))->toBe('kept');
+    expect(session()->getHandler()->read($oldId))->toBe('');
 });
