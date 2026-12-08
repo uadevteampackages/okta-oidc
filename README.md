@@ -50,6 +50,10 @@ When a user hits a protected route:
 2. If missing/expired, the user is redirected to Okta to sign in
 3. After Okta authentication, the callback route:
    - Resolves a **principal** (username, email, etc.) via a `PrincipalResolver`
+   - If the session already belongs to that principal (re-authentication after expiry), keeps
+     the session data and rotates the session ID. Otherwise (a different person, or no
+     principal yet) the whole session is **invalidated**, so nothing an app cached for the
+     previous user survives
    - Stores the principal, ID token, and expiration in the session
    - Runs a **UserBootstrapper** to perform any additional setup (session claims, database user, etc.)
    - Redirects back to the originally requested page
@@ -60,11 +64,66 @@ callback cannot be trusted and the user is redirected to the **expired page** wi
 dead session. This usually means a stale login tab, a back-button revisit, or a session
 that did not survive the round trip.
 
+The callback also handles failures from Okta itself instead of returning a 500:
+
+| What happened | Where the user goes | Logged |
+|---|---|---|
+| Okta sent `?error=...` instead of a code (e.g. `access_denied` when the user is not assigned to the app) and the `state` matches | Failed page (`okta_oidc_failed` flash flag) | `warning` with `error` and `error_description` |
+| Same, but the `state` is missing or does not match | Expired page | Nothing; the request did not come from a login this session started |
+| Okta rejected the code as `invalid_grant` (it expired before the app exchanged it, was already used, or no longer matches the request; `error_description` says which) | Expired page | `notice` with `error_description` |
+| Okta rate-limited the request (429) or returned 408 | Failed page | Reported through the exception handler |
+| Okta was unreachable, timed out, or returned a 5xx | Failed page | Reported through the exception handler |
+| Any other 4xx, such as `invalid_client` after a client secret rotation | Not handled: surfaces as an error | Reported through the exception handler |
+
+The last row is left as an error on purpose: it points at configuration, which signing in
+again cannot fix, so it should stay loud.
+
 The expired page is deliberately a terminal destination with a sign-in link, rather than an
 automatic bounce back to `okta-oidc.login`. If the underlying cause is that sessions are not
 persisting at all, an automatic retry would loop between the callback and Okta indefinitely,
 since Okta still holds an authenticated session and redirects back without any user
 interaction.
+
+### Timeouts on the calls to Okta
+
+The callback makes two calls to Okta: it exchanges the authorization code for a token, then
+fetches the user's profile. With Guzzle's default cURL handler, each call gets a **5 second
+connect timeout** and a **10 second total timeout** by default, so a slow or hung Okta sends
+the user to the failed page instead of holding the request open until the web server or
+gateway gives up. The calls run one after the other, so a user waits at most about 20
+seconds before seeing the failed page. No configuration is needed.
+
+To change them, set these in `.env`:
+
+```env
+OKTA_OIDC_CONNECT_TIMEOUT=5
+OKTA_OIDC_TIMEOUT=10
+```
+
+`0` removes the package's limit, leaving Guzzle's own behaviour (on Guzzle 7 with cURL, that
+still means curl's 300 second connect limit). A value that is empty, not a number, negative,
+below 0.001 or absurdly large falls back to the default, so a typo cannot turn the timeouts
+off or break sign-in. If your app
+caches its config (`php artisan config:cache`), rebuild the cache after changing these.
+
+Other Guzzle options, such as `proxy`, `verify` or a test `handler`, go in the `okta` entry
+of `config/services.php`. Options there are merged one by one over the defaults, and win
+over the `.env` values above, so setting only a proxy keeps both timeouts:
+
+```php
+'okta' => [
+    // Your app's own Okta settings (an API token, for example) can live here too.
+    'guzzle' => ['proxy' => 'http://proxy.example.edu:3128'],
+],
+```
+
+A timeout set there with `env()` works: a variable that is not set or is empty leaves the
+default in place, and a number is used as given. Use `0` to remove a limit.
+
+If your app already sets `guzzle` timeouts in `config/services.php`, as earlier versions of
+this README told you to, they still apply and nothing needs to change. Make sure there is
+only one `'okta'` key in that file: PHP keeps the last of two duplicate keys, so a second
+`'okta'` array silently replaces the first.
 
 ## Routes
 
@@ -76,6 +135,7 @@ The package registers these routes under the `auth/oidc` prefix (configurable):
 | `GET`      | `/auth/oidc/callback`  | `okta-oidc.callback`  | Handle Okta response           |
 | `GET\|POST`| `/auth/oidc/logout`    | `okta-oidc.logout`    | Destroy session + Okta logout  |
 | `GET`      | `/auth/oidc/expired`   | `okta-oidc.expired`   | Session expired page           |
+| `GET`      | `/auth/oidc/failed`    | `okta-oidc.failed`    | Sign-in failed page            |
 | `GET`      | `/auth/oidc/logged-out`| `okta-oidc.logged-out` | Logout confirmation page      |
 
 ## Principal Resolvers
@@ -138,7 +198,7 @@ Then reference it in config:
 
 A **UserBootstrapper** runs after authentication to perform app-specific setup — storing claims in the session, creating database records, calling `Auth::login()`, etc. The bootstrapper is called after the core session keys (principal, ID token, expiration) are already stored.
 
-If `bootstrap()` throws (including `abort()` or an `HttpResponseException` redirect), the sign-in is undone: the core keys and `session_claims` keys are removed, the default guard is logged out, and the exception is rethrown. Don't throw to redirect a user who should stay signed in.
+If `bootstrap()` throws (including `abort()` or an `HttpResponseException` redirect), the sign-in is undone: the core keys and `session_claims` keys are removed, the default guard is logged out (including a login left from an earlier sign-in), and the exception is rethrown. Don't throw to redirect a user who should stay signed in.
 
 ### Built-in Bootstrappers
 
@@ -343,7 +403,7 @@ SESSION_LIFETIME=120   # minutes of inactivity before the session ends
 
 | `session_expiry` | Session ends |
 |---|---|
-| `token` (default) | When the access token expires, measured from sign-in |
+| `token` (default) | When the access token expires, measured from sign-in, or earlier if Laravel's session expires first |
 | `app` | When Laravel's session expires: `SESSION_LIFETIME` minutes after the last request |
 
 Things to know about `app`:
@@ -379,6 +439,10 @@ This prevents accidental form resubmission after session expiry.
 
 If you're using Inertia.js, the middleware automatically detects Inertia requests via the `X-Inertia` header and responds with HTTP `409` plus an `X-Inertia-Location` header. The Inertia client treats this as an external redirect and performs a full-page browser navigation — which is required to handle the redirect chain to Okta correctly. Detection is header-based, so the package does not depend on `inertiajs/inertia-laravel`.
 
+Logout handles Inertia requests the same way. An Inertia logout (for example `<Link href={logout.post()} as="button">`) is a background XHR, which cannot follow the cross-origin redirect to Okta's logout endpoint. So when the request has the `X-Inertia` header, `/auth/oidc/logout` still invalidates the session but responds `409` with `X-Inertia-Location` set to the Okta logout URL (federated logout, when the session holds an ID token) or otherwise to the post-logout redirect (the `logged-out` page or `redirects.after_logout`), and Inertia makes a full browser visit there. Non-Inertia logout still returns a normal redirect.
+
+Log out from Inertia with POST (`method="post"` or `logout.post()`), not GET. On an Inertia GET whose asset version is stale (a tab left open across a deploy), the app's Inertia middleware replaces the response with a visit back to the logout URL. By then the session and its ID token are gone, so that second request cannot send the user to Okta and the Okta session stays alive.
+
 ## Federated Logout
 
 By default, logging out clears the local session **and** redirects to Okta's logout endpoint to end the Okta session. This prevents users from being silently re-authenticated on the next visit.
@@ -401,6 +465,8 @@ Publish with `php artisan vendor:publish --tag=okta-oidc-config`.
 | `okta.client_secret` | `env('OKTA_CLIENT_SECRET')` | OAuth client secret |
 | `okta.redirect` | `env('OKTA_REDIRECT_URI')` | Callback URL |
 | `okta.auth_server_id` | `env('OKTA_AUTH_SERVER_ID')` | Auth server ID |
+| `http.connect_timeout` | `env('OKTA_OIDC_CONNECT_TIMEOUT', 5)` | Seconds to connect to Okta; `0` removes the limit |
+| `http.timeout` | `env('OKTA_OIDC_TIMEOUT', 10)` | Seconds for each whole call to Okta; `0` removes the limit |
 | `routes.prefix` | `'auth/oidc'` | Route prefix |
 | `routes.middleware` | `['web']` | Route middleware |
 | `routes.name_prefix` | `'okta-oidc.'` | Route name prefix |
@@ -418,6 +484,7 @@ Publish with `php artisan vendor:publish --tag=okta-oidc-config`.
 | `redirects.after_login` | `'/'` | Redirect after login |
 | `redirects.after_logout` | `null` | Redirect after logout |
 | `messages.expired` | Session expired message | Shown on expired page |
+| `messages.failed` | Sign-in failed message | Shown on failed page |
 | `messages.logged_out` | Signed out message | Shown on logged-out page |
 | `expired_request_status` | `419` | HTTP status for expired JSON responses |
 | `federated_logout` | `true` | Enable Okta federated logout |
@@ -425,7 +492,7 @@ Publish with `php artisan vendor:publish --tag=okta-oidc-config`.
 ## Security Notes
 
 - The callback **regenerates the session** after successful OIDC authentication, preventing session fixation.
-- The callback **verifies the OAuth `state` parameter**; a mismatch is rejected rather than exchanged, and the user is sent to the expired page instead of receiving a 500.
+- The callback **verifies the OAuth `state` parameter**; a mismatch is rejected rather than exchanged, and the user is sent to the expired page instead of receiving a 500. An `?error=` callback gets the same `state` check before anything is logged. The failed and expired pages never redirect back to Okta on their own, so a failure that repeats cannot become a redirect loop.
 - The `return_to` parameter is validated to be a **same-host URL** before being stored as the intended redirect.
 - **Unsafe methods** (POST, PUT, DELETE) are never automatically replayed after session expiry.
 - Federated logout clears both the local session and the Okta session.

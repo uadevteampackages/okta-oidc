@@ -14,6 +14,15 @@ return [
         'auth_server_id' => env('OKTA_AUTH_SERVER_ID'),
     ],
 
+    // Timeouts, in seconds, for the calls to Okta during sign-in (the token
+    // exchange and the userinfo request). When one fires, the user lands on the
+    // sign-in failed page. 0 removes the limit. Other Guzzle options (proxy, verify,
+    // handler) go in services.okta.guzzle, which also overrides these.
+    'http' => [
+        'connect_timeout' => env('OKTA_OIDC_CONNECT_TIMEOUT', 5),
+        'timeout' => env('OKTA_OIDC_TIMEOUT', 10),
+    ],
+
     'routes' => [
         'prefix' => 'auth/oidc',
         'middleware' => ['web'],
@@ -56,6 +65,7 @@ return [
 
     'messages' => [
         'expired' => 'Your session expired. Sign in again and retry the action.',
+        'failed' => 'We could not sign you in. Try again, and contact support if this keeps happening.',
         'logged_out' => 'You have been successfully signed out. Please use the button below to sign in again.',
     ],
 

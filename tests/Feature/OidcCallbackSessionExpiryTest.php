@@ -6,10 +6,14 @@
  * session_expiry=app the middleware stops enforcing the time.
  */
 
+use Illuminate\Auth\Events\Login;
 use Illuminate\Auth\GenericUser;
+use Illuminate\Foundation\Auth\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Schema;
 use Ua\LaravelOktaOidc\Contracts\UserBootstrapper;
 use Ua\LaravelOktaOidc\Resolvers\SessionUserBootstrapper;
 use Ua\LaravelOktaOidc\Support\OidcConfig;
@@ -83,3 +87,66 @@ it('clears the sign-in keys when the bootstrapper rejects the user', function (s
     expect(session()->has(Auth::guard()->getName()))->toBeFalse();
     $this->get('/protected')->assertRedirect(route(OidcConfig::routeName('login')));
 })->with(['token', 'app']);
+
+describe('guard cleanup on a rejected sign-in', function () {
+    beforeEach(function () {
+        config()->set('database.default', 'testing');
+        config()->set('database.connections.testing', ['driver' => 'sqlite', 'database' => ':memory:']);
+        config()->set('auth.providers.users.model', User::class);
+
+        Schema::create('users', function ($table) {
+            $table->id();
+            $table->string('name');
+            $table->string('email')->unique();
+            $table->string('password');
+            $table->rememberToken();
+            $table->timestamps();
+        });
+
+        $this->user = User::forceCreate(['name' => 'Jane Doe', 'email' => 'jdoe@example.edu', 'password' => 'x']);
+        Route::middleware(['web', 'auth'])->get('/app-auth', fn () => 'ok');
+    });
+
+    afterEach(function () {
+        Schema::dropIfExists('users');
+    });
+
+    it('logs out a Laravel login left from an earlier sign-in', function () {
+        app()->instance(UserBootstrapper::class, new class implements UserBootstrapper
+        {
+            public function bootstrap(Request $request, string $principal, object $oidcUser): void
+            {
+                abort(403);
+            }
+        });
+        fakeOktaCallback();
+
+        $this->actingAs($this->user)->get('/app-auth')->assertOk();
+        Auth::forgetGuards();
+
+        $this->get(route(OidcConfig::routeName('callback')))->assertForbidden();
+        Auth::forgetGuards();
+
+        $this->getJson('/app-auth')->assertUnauthorized();
+    });
+
+    it('logs out a Laravel login whose Login event listener threw', function () {
+        Event::listen(Login::class, fn () => abort(403));
+        app()->instance(UserBootstrapper::class, new class($this->user) implements UserBootstrapper
+        {
+            public function __construct(private User $user) {}
+
+            public function bootstrap(Request $request, string $principal, object $oidcUser): void
+            {
+                Auth::login($this->user);
+            }
+        });
+        fakeOktaCallback();
+
+        $this->get(route(OidcConfig::routeName('callback')))->assertForbidden();
+        Auth::forgetGuards();
+
+        expect(session()->has(Auth::guard()->getName()))->toBeFalse();
+        $this->getJson('/app-auth')->assertUnauthorized();
+    });
+});
