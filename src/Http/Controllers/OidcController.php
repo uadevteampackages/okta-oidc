@@ -117,7 +117,7 @@ class OidcController extends Controller
             // The same person re-authenticating, typically after the token expired.
             // Keep their app state (forms, filters, cached lookups) and only rotate
             // the session ID.
-            $request->session()->regenerate();
+            $request->session()->regenerate(true);
         } else {
             // A different person, or a session with no principal at all. Nothing in
             // it may carry over: apps cache user-keyed data in the session, and
@@ -225,7 +225,7 @@ class OidcController extends Controller
      */
     private function logOutDefaultGuard(Request $request): void
     {
-        $guard = Auth::guard();
+        $guard = rescue(fn () => Auth::guard());
 
         if (! $guard instanceof StatefulGuard) {
             return;
@@ -239,6 +239,7 @@ class OidcController extends Controller
 
         if ($guard instanceof SessionGuard) {
             $request->session()->forget($guard->getName());
+            $guard->forgetUser();
         }
     }
 

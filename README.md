@@ -198,7 +198,7 @@ Then reference it in config:
 
 A **UserBootstrapper** runs after authentication to perform app-specific setup — storing claims in the session, creating database records, calling `Auth::login()`, etc. The bootstrapper is called after the core session keys (principal, ID token, expiration) are already stored.
 
-If `bootstrap()` throws (including `abort()` or an `HttpResponseException` redirect), the sign-in is undone: the core keys and `session_claims` keys are removed, the default guard is logged out (including a login left from an earlier sign-in), and the exception is rethrown. Don't throw to redirect a user who should stay signed in.
+If `bootstrap()` throws (including `abort()` or an `HttpResponseException` redirect), the sign-in is undone: the core keys and `session_claims` keys are removed, the default guard is logged out (including a login left from an earlier sign-in), and the exception is rethrown. Don't throw to redirect a user who should stay signed in, and point a thrown redirect at a page outside `okta-oidc.auth`, or the user loops through Okta and back.
 
 ### Built-in Bootstrappers
 

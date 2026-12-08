@@ -7,6 +7,7 @@
  */
 
 use Illuminate\Auth\Events\Login;
+use Illuminate\Auth\Events\Logout;
 use Illuminate\Auth\GenericUser;
 use Illuminate\Foundation\Auth\User;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -138,13 +139,46 @@ describe('guard cleanup on a rejected sign-in', function () {
             }
         });
         fakeOktaCallback();
+        Route::middleware('web')->get('/app-login', function () {
+            Auth::login(User::first());
 
-        $this->actingAs($this->user)->get('/app-auth')->assertOk();
+            return 'in';
+        });
+
+        // The same principal as the callback, so it takes the regenerate() path,
+        // which keeps the earlier Laravel login in the session.
+        $this->withSession([
+            OidcConfig::principalSessionKey() => 'jdoe',
+            OidcConfig::expiresAtSessionKey() => now()->subHour()->toIso8601String(),
+        ])->get('/app-login')->assertOk();
+        Auth::forgetGuards();
+        $this->getJson('/app-auth')->assertOk();
         Auth::forgetGuards();
 
         $this->get(route(OidcConfig::routeName('callback')))->assertForbidden();
         Auth::forgetGuards();
 
+        $this->getJson('/app-auth')->assertUnauthorized();
+    });
+
+    it('keeps the bootstrapper response when logging out the guard fails', function () {
+        Event::listen(Logout::class, fn () => throw new RuntimeException('logout listener failed'));
+        app()->instance(UserBootstrapper::class, new class($this->user) implements UserBootstrapper
+        {
+            public function __construct(private User $user) {}
+
+            public function bootstrap(Request $request, string $principal, object $oidcUser): void
+            {
+                Auth::login($this->user);
+                abort(403);
+            }
+        });
+        fakeOktaCallback();
+
+        $this->get(route(OidcConfig::routeName('callback')))->assertForbidden();
+        Auth::forgetGuards();
+
+        expect(session()->has(Auth::guard()->getName()))->toBeFalse();
         $this->getJson('/app-auth')->assertUnauthorized();
     });
 
