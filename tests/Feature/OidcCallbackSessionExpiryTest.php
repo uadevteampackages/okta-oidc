@@ -1,39 +1,21 @@
 <?php
 
-use Illuminate\Support\Facades\Route;
-use Laravel\Socialite\Facades\Socialite;
-use Laravel\Socialite\Two\AbstractProvider;
-use Laravel\Socialite\Two\User as SocialiteUser;
-use Ua\LaravelOktaOidc\Support\OidcConfig;
-
-/**
- * The callback stamps okta.session_expires_at from the access token's expires_in in
+/*
+ * The callback stores okta.session_expires_at from the access token's expires_in in
  * both session_expiry modes, so apps that read the key keep working. With
- * session_expiry=app the middleware simply stops enforcing it.
+ * session_expiry=app the middleware stops enforcing the time.
  */
-function fakeOktaCallback(?int $expiresIn): void
-{
-    $user = (new SocialiteUser)
-        ->setRaw(['preferred_username' => 'JDoe@example.edu'])
-        ->map(['id' => '00u1', 'name' => 'Jane Doe', 'email' => 'jdoe@example.edu']);
 
-    if ($expiresIn !== null) {
-        $user->setExpiresIn($expiresIn);
-    }
-
-    $provider = Mockery::mock(AbstractProvider::class);
-    $provider->shouldReceive('scopes')->andReturnSelf();
-    $provider->shouldReceive('user')->andReturn($user);
-
-    Socialite::shouldReceive('driver')->andReturn($provider);
-}
+use Illuminate\Support\Facades\Route;
+use Ua\LaravelOktaOidc\Contracts\UserBootstrapper;
+use Ua\LaravelOktaOidc\Support\OidcConfig;
 
 beforeEach(function () {
     $this->freezeTime();
 });
 
 it('stores the access token expiry by default', function () {
-    fakeOktaCallback(3600);
+    fakeOktaCallback();
 
     $this->get(route(OidcConfig::routeName('callback')))->assertRedirect();
 
@@ -44,7 +26,7 @@ it('stores the access token expiry by default', function () {
 
 it('still stores the access token expiry when session_expiry is app', function () {
     config()->set('okta-oidc.session_expiry', 'app');
-    fakeOktaCallback(3600);
+    fakeOktaCallback();
 
     $this->get(route(OidcConfig::routeName('callback')))->assertRedirect();
 
@@ -55,7 +37,7 @@ it('still stores the access token expiry when session_expiry is app', function (
 it('keeps an app-session login valid after the access token lifetime passes', function () {
     config()->set('okta-oidc.session_expiry', 'app');
     Route::middleware(['web', 'okta-oidc.auth'])->get('/protected', fn () => 'ok');
-    fakeOktaCallback(3600);
+    fakeOktaCallback();
 
     $this->get(route(OidcConfig::routeName('callback')))->assertRedirect();
 
@@ -65,10 +47,29 @@ it('keeps an app-session login valid after the access token lifetime passes', fu
 
 it('expires a token-mode login after the access token lifetime passes', function () {
     Route::middleware(['web', 'okta-oidc.auth'])->get('/protected', fn () => 'ok');
-    fakeOktaCallback(3600);
+    fakeOktaCallback();
 
     $this->get(route(OidcConfig::routeName('callback')))->assertRedirect();
 
     $this->travel(2)->hours();
     $this->get('/protected')->assertRedirect(route(OidcConfig::routeName('login')));
 });
+
+it('clears the sign-in keys when the bootstrapper rejects the user', function (string $mode) {
+    config()->set('okta-oidc.session_expiry', $mode);
+    Route::middleware(['web', 'okta-oidc.auth'])->get('/protected', fn () => 'ok');
+    app()->instance(UserBootstrapper::class, new class implements UserBootstrapper
+    {
+        public function bootstrap($request, string $principal, $oidcUser): void
+        {
+            abort(403);
+        }
+    });
+    fakeOktaCallback();
+
+    $this->get(route(OidcConfig::routeName('callback')))->assertForbidden();
+
+    expect(session()->has(OidcConfig::principalSessionKey()))->toBeFalse();
+    expect(session()->has(OidcConfig::expiresAtSessionKey()))->toBeFalse();
+    $this->get('/protected')->assertRedirect(route(OidcConfig::routeName('login')));
+})->with(['token', 'app']);

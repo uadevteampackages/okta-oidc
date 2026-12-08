@@ -10,6 +10,7 @@ use Laravel\Socialite\Facades\Socialite;
 use Laravel\Socialite\Two\AbstractProvider;
 use Laravel\Socialite\Two\InvalidStateException;
 use SocialiteProviders\Okta\Provider as OktaProvider;
+use Throwable;
 use Ua\LaravelOktaOidc\Contracts\PrincipalResolver;
 use Ua\LaravelOktaOidc\Contracts\UserBootstrapper;
 use Ua\LaravelOktaOidc\Support\OidcConfig;
@@ -72,7 +73,20 @@ class OidcController extends Controller
             );
         }
 
-        $userBootstrapper->bootstrap($request, $principal, $oidcUser);
+        try {
+            $userBootstrapper->bootstrap($request, $principal, $oidcUser);
+        } catch (Throwable $e) {
+            // The session keys are written before the bootstrapper so it can read
+            // them. If it rejects the user (abort(403)) or fails, remove them again,
+            // or the saved session would still pass the okta-oidc.auth middleware.
+            $request->session()->forget([
+                OidcConfig::principalSessionKey(),
+                OidcConfig::idTokenSessionKey(),
+                OidcConfig::expiresAtSessionKey(),
+            ]);
+
+            throw $e;
+        }
 
         return redirect()->to($intendedUrl);
     }

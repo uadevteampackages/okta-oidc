@@ -77,18 +77,21 @@ class EnsureOidcSession
 
     protected function hasValidSession(Request $request): bool
     {
-        if (! $request->session()->has(OidcConfig::principalSessionKey())) {
+        if (! filled($request->session()->get(OidcConfig::principalSessionKey()))) {
             return false;
         }
 
-        if (OidcConfig::expiresWithAppSession()) {
-            return true;
-        }
-
+        // Only the OIDC callback writes the expiry, so it also marks the principal
+        // as coming from an Okta sign-in rather than something else in the app.
         $expiresAt = $request->session()->get(OidcConfig::expiresAtSessionKey());
 
         if (! filled($expiresAt)) {
             return false;
+        }
+
+        // In 'app' mode Laravel's session lifetime decides; the token expiry is ignored.
+        if (OidcConfig::expiresWithAppSession()) {
+            return true;
         }
 
         return now()->lt($expiresAt);

@@ -109,6 +109,12 @@ it('expires with the app session when session_expiry is app', function () {
     expect(OidcConfig::expiresWithAppSession())->toBeTrue();
 });
 
+it('accepts session_expiry app in any case and with surrounding spaces', function () {
+    config()->set('okta-oidc.session_expiry', ' APP ');
+
+    expect(OidcConfig::expiresWithAppSession())->toBeTrue();
+});
+
 it('falls back to the access token expiry for an unknown session_expiry value', function () {
     config()->set('okta-oidc.session_expiry', 'forever');
 

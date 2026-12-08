@@ -157,18 +157,30 @@ it('ignores an expired access token when session_expiry is app', function () {
     $this->post('/protected')->assertOk();
 });
 
-it('accepts a session without an expiry timestamp when session_expiry is app', function () {
+it('rejects a principal the OIDC callback did not write when session_expiry is app', function () {
     config()->set('okta-oidc.session_expiry', 'app');
 
     $this->withSession([OidcConfig::principalSessionKey() => 'jdoe'])
         ->get('/protected')
-        ->assertOk();
+        ->assertRedirect(route(OidcConfig::routeName('login')));
+});
+
+it('rejects an empty principal when session_expiry is app', function () {
+    config()->set('okta-oidc.session_expiry', 'app');
+
+    $this->withSession([
+        OidcConfig::principalSessionKey() => '',
+        OidcConfig::expiresAtSessionKey() => now()->addHour()->toIso8601String(),
+    ])->get('/protected')
+        ->assertRedirect(route(OidcConfig::routeName('login')));
 });
 
 it('still requires the principal when session_expiry is app', function () {
     config()->set('okta-oidc.session_expiry', 'app');
 
-    $this->get('/protected')
+    $this->withSession([
+        OidcConfig::expiresAtSessionKey() => now()->addHour()->toIso8601String(),
+    ])->get('/protected')
         ->assertRedirect(route(OidcConfig::routeName('login')));
 
     $this->post('/protected')

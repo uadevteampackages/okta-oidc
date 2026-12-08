@@ -336,7 +336,7 @@ the token's expiry and let Laravel's session decide:
 
 ```dotenv
 OKTA_OIDC_SESSION_EXPIRY=app
-SESSION_LIFETIME=120   # minutes of inactivity before the user must sign in again
+SESSION_LIFETIME=120   # minutes of inactivity before the session ends
 ```
 
 | `session_expiry` | Session ends |
@@ -348,10 +348,15 @@ Things to know about `app`:
 
 - There is no absolute cap. An active user (including a page with `wire:poll` left open)
   stays signed in indefinitely.
-- Changes in Okta, such as a deactivated user, are not picked up until the session ends.
-- Once Laravel's session itself has expired, a form post fails Laravel's CSRF check with a
-  `419` before this middleware runs, as with any Laravel app.
-- `okta.session_expires_at` is still stored; it is just not enforced.
+- Changes in Okta are not picked up until the session ends. That includes a deactivated
+  user, and claims stored at sign-in (`okta.raw_claims`, groups), which stay as they were.
+  A deactivated user with a polling page open is never signed out.
+- Once Laravel's session itself has expired, a form post either fails Laravel's CSRF check
+  with a `419` or, when Laravel accepts it as same-origin, reaches this middleware and
+  goes to the expired page. Either way the input is lost, as with any Laravel app.
+- `okta.session_expires_at` is still stored and must be present (only the callback writes
+  it); its time is just not enforced.
+- The value is case-insensitive; anything other than `app` uses `token`.
 
 ## Middleware Behavior
 
