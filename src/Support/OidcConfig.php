@@ -56,7 +56,7 @@ class OidcConfig
      * Minutes an 'app' session may last from sign-in, or null for no limit. Only a
      * whole number of 0 or less disables it; anything else that isn't a whole number
      * (a typo, '10h', a boolean, a missing key) uses the 10 hour default, so a bad
-     * value can't quietly remove the limit.
+     * value can't quietly remove the limit. Values above a year are capped at a year.
      */
     public static function sessionMaxLifetime(): ?int
     {
@@ -72,7 +72,13 @@ class OidcConfig
             return 600;
         }
 
-        return $parsed > 0 ? $parsed : null;
+        if ($parsed <= 0) {
+            return null;
+        }
+
+        // Cap at a year: a huge value would overflow the date math and put the limit
+        // before sign-in, sending every request back through Okta.
+        return min($parsed, 525600);
     }
 
     /**

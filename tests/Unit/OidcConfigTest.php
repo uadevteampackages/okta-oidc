@@ -158,3 +158,9 @@ it('returns the configured authenticated_at session key', function () {
 it('defaults the authenticated_at session key', function () {
     expect(OidcConfig::authenticatedAtSessionKey())->toBe('okta.authenticated_at');
 });
+
+it('caps session_max_lifetime at a year', function () {
+    config()->set('okta-oidc.session_max_lifetime', PHP_INT_MAX);
+
+    expect(OidcConfig::sessionMaxLifetime())->toBe(525600);
+});

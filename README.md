@@ -54,7 +54,7 @@ When a user hits a protected route:
      the session data and rotates the session ID. Otherwise (a different person, or no
      principal yet) the whole session is **invalidated**, so nothing an app cached for the
      previous user survives
-   - Stores the principal, ID token, and expiration in the session
+   - Stores the principal, ID token, expiration, and sign-in time in the session
    - Runs a **UserBootstrapper** to perform any additional setup (session claims, database user, etc.)
    - Redirects back to the originally requested page
 
@@ -196,7 +196,7 @@ Then reference it in config:
 
 ## User Bootstrappers
 
-A **UserBootstrapper** runs after authentication to perform app-specific setup — storing claims in the session, creating database records, calling `Auth::login()`, etc. The bootstrapper is called after the core session keys (principal, ID token, expiration) are already stored.
+A **UserBootstrapper** runs after authentication to perform app-specific setup — storing claims in the session, creating database records, calling `Auth::login()`, etc. The bootstrapper is called after the core session keys (principal, ID token, expiration, sign-in time) are already stored.
 
 If `bootstrap()` throws (including `abort()` or an `HttpResponseException` redirect), the sign-in is undone: the core keys and `session_claims` keys are removed, the default guard is logged out (including a login left from an earlier sign-in), and the exception is rethrown. Don't throw to redirect a user who should stay signed in, and point a thrown redirect at a page outside `okta-oidc.auth`, or the user loops through Okta and back.
 
@@ -419,9 +419,18 @@ Things to know about `app`:
   like any expired session. Set `OKTA_OIDC_SESSION_MAX_LIFETIME=0` to remove the limit.
   The value must be a whole number of minutes; anything else uses the 600 default.
 - Livewire update requests (including `wire:poll`) don't run a page's route middleware.
-  For the limit to apply to them, register the middleware as Livewire persistent
-  middleware (`Livewire::addPersistentMiddleware([EnsureOidcSession::class])`) or put
-  `okta-oidc.auth` on Livewire's update route.
+  For the limit to apply to them, put `okta-oidc.auth` on Livewire's update route, for
+  example in a service provider's `boot()`:
+
+  ```php
+  Livewire::setUpdateRoute(fn ($handle) => Route::post('/livewire/update', $handle)
+      ->middleware(['web', 'okta-oidc.auth']));
+  ```
+
+  That route serves every Livewire component, so only do this when all Livewire pages
+  require sign-in. Persistent middleware is not a substitute: depending on the Livewire
+  version it ignores the middleware's response or replays the page's GET, which sends a
+  background poll toward Okta instead of to the expired page.
 - Changes in Okta are not picked up until the session ends. That includes a deactivated
   user, and claims stored at sign-in (`okta.raw_claims`, groups), which stay as they were.
 - Sessions created before `okta.authenticated_at` existed have no sign-in time, so with a

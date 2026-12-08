@@ -119,11 +119,21 @@ class EnsureOidcSession
             return false;
         }
 
+        // Only the exact format the callback writes: a relative value such as 'now'
+        // would otherwise give a fresh limit on every request.
         try {
-            $limit = Date::parse($authenticatedAt)->addMinutes($maxMinutes);
+            $signedInAt = is_string($authenticatedAt)
+                ? Date::createFromFormat('Y-m-d\\TH:i:sP', $authenticatedAt)
+                : null;
         } catch (Throwable) {
+            $signedInAt = null;
+        }
+
+        if (! $signedInAt) {
             return false;
         }
+
+        $limit = $signedInAt->addMinutes($maxMinutes);
 
         return now()->lt($limit);
     }
