@@ -9,6 +9,7 @@
 use Illuminate\Auth\Events\Login;
 use Illuminate\Auth\GenericUser;
 use Illuminate\Foundation\Auth\User;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Event;
@@ -87,6 +88,23 @@ it('clears the sign-in keys when the bootstrapper rejects the user', function (s
     expect(session()->has(Auth::guard()->getName()))->toBeFalse();
     $this->get('/protected')->assertRedirect(route(OidcConfig::routeName('login')));
 })->with(['token', 'app']);
+
+it('keeps a redirect and its flash message when the bootstrapper throws one', function () {
+    app()->instance(UserBootstrapper::class, new class implements UserBootstrapper
+    {
+        public function bootstrap(Request $request, string $principal, object $oidcUser): void
+        {
+            throw new HttpResponseException(redirect('/not-allowed')->with('error', 'Not allowed'));
+        }
+    });
+    fakeOktaCallback();
+
+    $this->get(route(OidcConfig::routeName('callback')))
+        ->assertRedirect('/not-allowed')
+        ->assertSessionHas('error', 'Not allowed');
+
+    expect(session()->has(OidcConfig::principalSessionKey()))->toBeFalse();
+});
 
 describe('guard cleanup on a rejected sign-in', function () {
     beforeEach(function () {
