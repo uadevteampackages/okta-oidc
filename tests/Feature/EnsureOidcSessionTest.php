@@ -282,7 +282,27 @@ it('treats a sign-in time not in the callback format as expired', function (mixe
         OidcConfig::authenticatedAtSessionKey() => $value,
     ])->get('/protected')
         ->assertRedirect(route(OidcConfig::routeName('login')));
-})->with(['unknown', 'now', '+1 hour', '2026-02-30T10:00:00+00:00', '2026-01-01T25:00:00+00:00', [['2026-01-01']], 1700000000]);
+})->with(['unknown', 'now', '+1 hour', [['2026-01-01']], 1700000000]);
+
+it('treats an impossible sign-in time that would roll forward into the limit as expired', function () {
+    config()->set('okta-oidc.session_expiry', 'app');
+    $this->freezeSecond();
+
+    // Yesterday at hour 24+N rolls forward to today at hour N, inside the limit, and
+    // 30 February next year rolls forward to March: both would look valid if accepted.
+    $yesterday = now()->subDay();
+    $rolledHour = $yesterday->format('Y-m-d').'T'.sprintf('%02d', $yesterday->hour + 24).$yesterday->format(':i:sP');
+    $rolledDate = (now()->year + 1).'-02-30T10:00:00'.now()->format('P');
+
+    foreach ([$rolledHour, $rolledDate] as $value) {
+        $this->withSession([
+            OidcConfig::principalSessionKey() => 'jdoe',
+            OidcConfig::expiresAtSessionKey() => now()->toIso8601String(),
+            OidcConfig::authenticatedAtSessionKey() => $value,
+        ])->get('/protected')
+            ->assertRedirect(route(OidcConfig::routeName('login')));
+    }
+});
 
 it('does not need a sign-in time when the limit is off', function () {
     config()->set('okta-oidc.session_expiry', 'app');
