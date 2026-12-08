@@ -417,18 +417,23 @@ Things to know about `app`:
   Okta no longer sends is removed), and is usually silent while the Okta session is alive.
   A form or Livewire request sent just after the limit gets the expired-session response,
   like any expired session. Set `OKTA_OIDC_SESSION_MAX_LIFETIME=0` to remove the limit.
-  The value must be a whole number of minutes; anything else uses the 600 default.
+  The value must be a whole number of minutes; anything else uses the 600 default, and
+  values above a year (525600) are capped at a year.
 - Livewire update requests (including `wire:poll`) don't run a page's route middleware.
-  For the limit to apply to them, put `okta-oidc.auth` on Livewire's update route, for
-  example in a service provider's `boot()`:
+  For the limit to apply to them, put `okta-oidc.auth` on Livewire's update route with
+  `Livewire::setUpdateRoute()`, in a service provider's `boot()`. Follow Livewire's
+  "customizing the update endpoint" docs for your version (Livewire 4 passes the path to
+  use as a second argument; Livewire 3 uses `/livewire/update`):
 
   ```php
-  Livewire::setUpdateRoute(fn ($handle) => Route::post('/livewire/update', $handle)
+  Livewire::setUpdateRoute(fn ($handle, $path = '/livewire/update') => Route::post($path, $handle)
       ->middleware(['web', 'okta-oidc.auth']));
   ```
 
-  That route serves every Livewire component, so only do this when all Livewire pages
-  require sign-in. Persistent middleware is not a substitute: depending on the Livewire
+  Then check that `php artisan route:list --name=livewire.update` shows exactly one
+  update route and that it has `okta-oidc.auth`. A second route alongside Livewire's
+  default one would leave the default unprotected. That route serves every Livewire
+  component, so only do this when all Livewire pages require sign-in. Persistent middleware is not a substitute: depending on the Livewire
   version it ignores the middleware's response or replays the page's GET, which sends a
   background poll toward Okta instead of to the expired page.
 - Changes in Okta are not picked up until the session ends. That includes a deactivated

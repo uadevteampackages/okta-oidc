@@ -129,7 +129,9 @@ class EnsureOidcSession
             $signedInAt = null;
         }
 
-        if (! $signedInAt) {
+        // createFromFormat() rolls impossible values forward (an hour of 25 becomes the
+        // next day), so also require the value to read back unchanged.
+        if (! $signedInAt || $signedInAt->toIso8601String() !== $authenticatedAt) {
             return false;
         }
 

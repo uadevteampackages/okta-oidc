@@ -282,7 +282,7 @@ it('treats a sign-in time not in the callback format as expired', function (mixe
         OidcConfig::authenticatedAtSessionKey() => $value,
     ])->get('/protected')
         ->assertRedirect(route(OidcConfig::routeName('login')));
-})->with(['unknown', 'now', '+1 hour', [['2026-01-01']], 1700000000]);
+})->with(['unknown', 'now', '+1 hour', '2026-02-30T10:00:00+00:00', '2026-01-01T25:00:00+00:00', [['2026-01-01']], 1700000000]);
 
 it('does not need a sign-in time when the limit is off', function () {
     config()->set('okta-oidc.session_expiry', 'app');
