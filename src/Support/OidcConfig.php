@@ -37,6 +37,15 @@ class OidcConfig
         return config('okta-oidc.session_keys.expires_at', 'okta.session_expires_at');
     }
 
+    /**
+     * True when the session should outlive the access token and end only when
+     * Laravel's own session does. Any value other than 'app' keeps the token expiry.
+     */
+    public static function expiresWithAppSession(): bool
+    {
+        return config('okta-oidc.session_expiry', 'token') === 'app';
+    }
+
     public static function afterLoginRedirect(): string
     {
         return config('okta-oidc.redirects.after_login', '/');

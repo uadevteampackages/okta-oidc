@@ -307,7 +307,7 @@ After a successful login, the following session keys are available:
 |-------------|--------|-------------|
 | `username` | Controller | The resolved principal |
 | `okta.id_token` | Controller | JWT ID token (used for federated logout) |
-| `okta.session_expires_at` | Controller | ISO 8601 expiration timestamp |
+| `okta.session_expires_at` | Controller | ISO 8601 access token expiration timestamp (see [Session Expiry](#session-expiry)) |
 | `okta.name` | SessionUserBootstrapper | User's display name |
 | `okta.email` | SessionUserBootstrapper | User's email address |
 | `okta.raw_claims` | SessionUserBootstrapper | Full array of OIDC claims |
@@ -323,6 +323,35 @@ Session keys are configurable:
     'expires_at' => 'okta.session_expires_at',
 ],
 ```
+
+## Session Expiry
+
+By default an OIDC session ends when the access token expires (`expires_in`, 1 hour on a
+default Okta authorization server). That is a fixed cutoff from sign-in: activity does not
+extend it. Page loads after that point re-authenticate with Okta, usually without a prompt,
+but a form or Livewire request sent after it lands on the expired page and its input is lost.
+
+Apps that only use Okta for sign-in (and never call an API with the access token) can ignore
+the token's expiry and let Laravel's session decide:
+
+```dotenv
+OKTA_OIDC_SESSION_EXPIRY=app
+SESSION_LIFETIME=120   # minutes of inactivity before the user must sign in again
+```
+
+| `session_expiry` | Session ends |
+|---|---|
+| `token` (default) | When the access token expires, measured from sign-in |
+| `app` | When Laravel's session expires: `SESSION_LIFETIME` minutes after the last request |
+
+Things to know about `app`:
+
+- There is no absolute cap. An active user (including a page with `wire:poll` left open)
+  stays signed in indefinitely.
+- Changes in Okta, such as a deactivated user, are not picked up until the session ends.
+- Once Laravel's session itself has expired, a form post fails Laravel's CSRF check with a
+  `419` before this middleware runs, as with any Laravel app.
+- `okta.session_expires_at` is still stored; it is just not enforced.
 
 ## Middleware Behavior
 
@@ -377,6 +406,7 @@ Publish with `php artisan vendor:publish --tag=okta-oidc-config`.
 | `session_keys.principal` | `'username'` | Session key for principal |
 | `session_keys.id_token` | `'okta.id_token'` | Session key for ID token |
 | `session_keys.expires_at` | `'okta.session_expires_at'` | Session key for expiry |
+| `session_expiry` | `env('OKTA_OIDC_SESSION_EXPIRY', 'token')` | `token` ends the session with the access token; `app` uses Laravel's session lifetime |
 | `session_claims` | See above | Claim-to-session mapping |
 | `redirects.after_login` | `'/'` | Redirect after login |
 | `redirects.after_logout` | `null` | Redirect after logout |

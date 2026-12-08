@@ -37,6 +37,12 @@ return [
         'expires_at' => 'okta.session_expires_at',
     ],
 
+    // What ends an OIDC session:
+    //  'token' - the access token's lifetime (expires_in), a fixed cutoff from sign-in.
+    //  'app'   - ignore the token's expiry; the session lasts as long as Laravel's
+    //            session does (SESSION_LIFETIME, an idle timeout reset on every request).
+    'session_expiry' => env('OKTA_OIDC_SESSION_EXPIRY', 'token'),
+
     'session_claims' => [
         'okta.name' => 'getName',
         'okta.email' => 'getEmail',

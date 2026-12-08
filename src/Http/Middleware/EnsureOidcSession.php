@@ -81,6 +81,10 @@ class EnsureOidcSession
             return false;
         }
 
+        if (OidcConfig::expiresWithAppSession()) {
+            return true;
+        }
+
         $expiresAt = $request->session()->get(OidcConfig::expiresAtSessionKey());
 
         if (! filled($expiresAt)) {

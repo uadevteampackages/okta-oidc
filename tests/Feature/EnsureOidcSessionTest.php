@@ -144,3 +144,33 @@ it('prefers Inertia branch over JSON branch when both headers are present', func
     $response->assertStatus(409);
     expect($response->headers->get('X-Inertia-Location'))->not->toBeNull();
 });
+
+it('ignores an expired access token when session_expiry is app', function () {
+    config()->set('okta-oidc.session_expiry', 'app');
+
+    $this->withSession([
+        OidcConfig::principalSessionKey() => 'jdoe',
+        OidcConfig::expiresAtSessionKey() => now()->subHours(3)->toIso8601String(),
+    ]);
+
+    $this->get('/protected')->assertOk();
+    $this->post('/protected')->assertOk();
+});
+
+it('accepts a session without an expiry timestamp when session_expiry is app', function () {
+    config()->set('okta-oidc.session_expiry', 'app');
+
+    $this->withSession([OidcConfig::principalSessionKey() => 'jdoe'])
+        ->get('/protected')
+        ->assertOk();
+});
+
+it('still requires the principal when session_expiry is app', function () {
+    config()->set('okta-oidc.session_expiry', 'app');
+
+    $this->get('/protected')
+        ->assertRedirect(route(OidcConfig::routeName('login')));
+
+    $this->post('/protected')
+        ->assertRedirect(route(OidcConfig::routeName('expired')));
+});

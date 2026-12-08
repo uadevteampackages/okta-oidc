@@ -98,3 +98,19 @@ it('returns configured user model', function () {
 it('defaults user model to App\\Models\\User', function () {
     expect(OidcConfig::userModel())->toContain('App\\Models\\User');
 });
+
+it('defaults to expiring with the access token', function () {
+    expect(OidcConfig::expiresWithAppSession())->toBeFalse();
+});
+
+it('expires with the app session when session_expiry is app', function () {
+    config()->set('okta-oidc.session_expiry', 'app');
+
+    expect(OidcConfig::expiresWithAppSession())->toBeTrue();
+});
+
+it('falls back to the access token expiry for an unknown session_expiry value', function () {
+    config()->set('okta-oidc.session_expiry', 'forever');
+
+    expect(OidcConfig::expiresWithAppSession())->toBeFalse();
+});
