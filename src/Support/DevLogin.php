@@ -28,7 +28,7 @@ class DevLogin
     public const USAGE = 'Dev login needs ?upn= with a full UPN, for example '
         . '?key=<OKTA_OIDC_DEV_LOGIN_KEY>&upn=jdoe@crimson.ua.edu. Optional: &name=, &email=, '
         . '&groups=A,B (empty for none), &claims[<claim>]=<value> for any other Okta claim, '
-        . '&return_to=<same-host URL>.';
+        . '&return_to=<a path on the app, or a URL with its scheme, host and port>.';
 
     /**
      * On only when the flag is set, the app runs with APP_ENV=local and a key of at
@@ -80,8 +80,9 @@ class DevLogin
 
     /**
      * A safe place to land after signing in: a path on this app (/reports) or an
-     * http(s) URL with this request's scheme, host and port. Anything else, including backslashes and
-     * user info that browsers and parse_url() read differently, is ignored.
+     * http(s) URL with this request's scheme, host and port. Anything else,
+     * including backslashes and user info that browsers and parse_url() read
+     * differently, is ignored.
      */
     public static function returnTo(Request $request): ?string
     {
