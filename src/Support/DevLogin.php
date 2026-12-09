@@ -3,6 +3,7 @@
 namespace Ua\LaravelOktaOidc\Support;
 
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 use Laravel\Socialite\Two\User as SocialiteUser;
 
@@ -36,7 +37,21 @@ class DevLogin
      */
     public static function enabled(): bool
     {
-        return static::requested() && app()->environment('local') && static::key() !== null;
+        // A cached config is refused too: it would carry APP_ENV=local and the flag
+        // into wherever the cache ends up, whatever the runtime environment says.
+        return static::requested()
+            && app()->environment('local')
+            && ! static::configCached()
+            && static::key() !== null;
+    }
+
+    /**
+     * Whether a config cache file exists (what Application::configurationIsCached()
+     * checks; read directly so the check is the same under every application class).
+     */
+    public static function configCached(): bool
+    {
+        return is_file(app()->getCachedConfigPath());
     }
 
     /**
@@ -47,6 +62,44 @@ class DevLogin
         $key = config('okta-oidc.dev_login.key');
 
         return is_string($key) && strlen(trim($key)) >= static::MIN_KEY_LENGTH ? trim($key) : null;
+    }
+
+    /**
+     * Remove ?key= from the request once it has been checked.
+     */
+    public static function forgetKey(Request $request): void
+    {
+        $request->query->remove('key');
+        $request->server->set('QUERY_STRING', Arr::query($request->query->all()));
+    }
+
+    /**
+     * A safe place to land after signing in: a path on this app (/reports) or an
+     * http(s) URL on this host. Anything else, including backslashes and
+     * user info that browsers and parse_url() read differently, is ignored.
+     */
+    public static function returnTo(Request $request): ?string
+    {
+        $value = $request->query('return_to');
+
+        if (! is_string($value) || $value === '' || preg_match('/[\\\\\s]/', $value) === 1) {
+            return null;
+        }
+
+        if (str_starts_with($value, '/') && ! str_starts_with($value, '//')) {
+            return $request->getSchemeAndHttpHost() . $value;
+        }
+
+        $parts = parse_url($value);
+
+        if (! is_array($parts)
+            || ! in_array(strtolower($parts['scheme'] ?? ''), ['http', 'https'], true)
+            || isset($parts['user']) || isset($parts['pass'])
+            || ($parts['host'] ?? null) !== $request->getHost()) {
+            return null;
+        }
+
+        return $value;
     }
 
     /**
@@ -90,51 +143,68 @@ class DevLogin
      */
     public static function oidcUser(Request $request): SocialiteUser
     {
-        $raw = [];
-
         if ($request->filled('user') || $request->filled('as')) {
             throw new \InvalidArgumentException('Use ?upn= with the full UPN, for example jdoe@ua.edu. ?user= and ?as= are not supported.');
         }
 
-        if ($request->filled('upn')) {
-            $raw['preferred_username'] = $request->string('upn')->trim()->toString();
-        }
+        // ?upn= itself is required: a preferred_username in claims[...] does not
+        // stand in for it, so the account signed in is always the one it names.
+        $raw = ['preferred_username' => static::upn($request->query('upn'))];
 
         foreach (['name', 'email'] as $key) {
             if ($request->filled($key)) {
-                $raw[$key] = $request->string($key)->toString();
+                $raw[$key] = static::string($request->query($key), $key);
             }
         }
 
         if ($request->has('groups')) {
-            $raw['groups'] = static::list($request->input('groups'));
+            $raw['groups'] = static::list($request->query('groups'));
         }
 
-        $extra = $request->input('claims');
+        $extra = $request->query('claims');
 
         if (is_array($extra)) {
-            // ?upn= wins over a preferred_username in claims, so the account signed
-            // in is always the one named by ?upn=.
+            // The explicit parameters win over the same names in claims[...].
             $raw = array_replace($extra, $raw);
         }
 
-        $username = static::upn($raw['preferred_username'] ?? null);
-        $raw['preferred_username'] = $username;
-        $raw['email'] ??= $username;
-        $raw['name'] ??= Str::before($username, '@');
+        $username = $raw['preferred_username'];
+        $raw['email'] = static::string($raw['email'] ?? $username, 'email');
+        $raw['name'] = static::string($raw['name'] ?? Str::before($username, '@'), 'name');
         // Derived from the whole UPN, so two accounts that share a username in
         // different domains never share an Okta ID either.
-        $raw['sub'] ??= 'dev-' . Str::lower($username);
+        $raw['sub'] = static::string($raw['sub'] ?? 'dev-' . Str::lower($username), 'sub');
 
+        // Mapped the way the Okta provider maps a real user (mapUserToObject), so
+        // getNickname(), first_name and the rest read the same claims.
         return (new SocialiteUser)
             ->setRaw($raw)
             ->map([
                 'id' => $raw['sub'],
-                'nickname' => $username,
-                'name' => $raw['name'],
                 'email' => $raw['email'],
+                'email_verified' => $raw['email_verified'] ?? false,
+                'nickname' => $raw['nickname'] ?? null,
+                'name' => $raw['name'],
+                'first_name' => $raw['given_name'] ?? null,
+                'last_name' => $raw['family_name'] ?? null,
+                'profileUrl' => $raw['profile'] ?? null,
+                'address' => $raw['address'] ?? null,
+                'phone' => $raw['phone'] ?? null,
             ])
             ->setExpiresIn(static::expiresIn());
+    }
+
+    /**
+     * A single text value. Query strings can carry arrays (?name[]=x); those are
+     * rejected with the usage message instead of failing later.
+     */
+    protected static function string(mixed $value, string $name): string
+    {
+        if (! is_string($value) && ! is_int($value)) {
+            throw new \InvalidArgumentException("'{$name}' must be a single value. " . static::USAGE);
+        }
+
+        return (string) $value;
     }
 
     /**
@@ -144,6 +214,10 @@ class DevLogin
      */
     protected static function upn(mixed $value): string
     {
+        if (is_array($value)) {
+            throw new \InvalidArgumentException("'upn' must be a single value. " . static::USAGE);
+        }
+
         $upn = is_string($value) ? trim($value) : '';
 
         if ($upn === '') {
@@ -175,7 +249,7 @@ class DevLogin
         $items = is_array($value) ? $value : explode(',', (string) $value);
 
         return array_values(array_filter(
-            array_map(fn ($item) => trim((string) $item), $items),
+            array_map(fn ($item) => is_scalar($item) ? trim((string) $item) : '', $items),
             fn ($item) => $item !== '',
         ));
     }

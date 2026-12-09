@@ -32,9 +32,11 @@ OKTA_OIDC_DEV_LOGIN_KEY=<output of: php -r 'echo bin2hex(random_bytes(16)), PHP_
 ```
 
 Never put them in `.env.example`, Vault, a deploy file, or a commit. If `APP_ENV` is not
-`local`, stop and ask the user: the dev login is deliberately unavailable there. If the
-config is cached (`bootstrap/cache/config.php` exists), run `php artisan config:clear` after
-changing `.env`.
+`local`, stop and ask the user: the dev login is deliberately unavailable there.
+
+The dev login is also off while the config is cached, and its route is missing from a route
+cache built while it was off. If `bootstrap/cache/config.php` or `bootstrap/cache/routes-v7.php`
+exists, run `php artisan config:clear` and `php artisan route:clear`.
 
 ## 2. Work out which claims the app needs
 
@@ -65,17 +67,17 @@ Open this URL in the browser you are testing with (the session cookie stays in t
 | `upn` | yes | The full UPN, Okta's `preferred_username`, domain included. `jdoe@ua.edu` and `jdoe@crimson.ua.edu` are different accounts; a bare `jdoe` is rejected |
 | `groups` | no | Comma-separated group names; `groups=` for none |
 | `name`, `email` | no | Default to the part of the UPN before the `@`, and the UPN |
-| `claims[<claim>]` | no | Any other claim, for example `claims[department]=OIT`; `claims[sub]=<Okta ID>` if the app looks users up by Okta ID |
-| `return_to` | no | A same-host URL to land on afterwards |
+| `claims[<claim>]` | no | Any other claim, for example `claims[department]=OIT`; `claims[sub]=<Okta ID>` if the app looks users up by Okta ID; `claims[given_name]`, `claims[family_name]`, `claims[nickname]` fill the matching user properties as Okta's would. Values arrive as text (`claims[x][]=` for a list), so a claim the app compares to `true` or a number cannot be set this way |
+| `return_to` | no | A path on the app (`/reports`) or a URL on the same host to land on afterwards |
 
 URL-encode the values. Example:
 
 ```
-http://localhost:8000/auth/oidc/dev-login?key=3f9c...&upn=jdoe%40crimson.ua.edu&groups=App-Admins,App-Editors&claims[department]=OIT&return_to=http%3A%2F%2Flocalhost%3A8000%2Freports
+http://localhost:8000/auth/oidc/dev-login?key=3f9c...&upn=jdoe%40crimson.ua.edu&groups=App-Admins,App-Editors&claims[department]=OIT&return_to=%2Freports
 ```
 
-To switch users, open the URL again with another UPN; the previous user's session is
-cleared. To sign out, open `<APP_URL>/auth/oidc/logout`.
+Every dev login starts a fresh session, so open the URL again to switch users or to
+retry the same user with other claims; nothing the app kept in the session carries over. To sign out, open `<APP_URL>/auth/oidc/logout`.
 
 Outside a browser (curl, an HTTP client), keep the session cookie between requests, for
 example `curl -c jar -b jar -L '<url>'`.

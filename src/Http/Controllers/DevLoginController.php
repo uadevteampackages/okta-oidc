@@ -23,6 +23,11 @@ class DevLoginController extends Controller
         // reveal that the route exists.
         abort_unless(DevLogin::enabled() && DevLogin::authorized($request), 404);
 
+        // Laravel records the full GET URL as the session's previous URL after this
+        // returns, and a page may render it (a Back link). Drop the key from the
+        // request now that it has been checked, so it is not recorded.
+        DevLogin::forgetKey($request);
+
         try {
             $oidcUser = DevLogin::oidcUser($request);
         } catch (InvalidArgumentException $e) {
@@ -30,13 +35,13 @@ class DevLoginController extends Controller
             return response($e->getMessage(), 422, ['Content-Type' => 'text/plain; charset=UTF-8']);
         }
 
-        $returnTo = $request->string('return_to')->toString();
+        $returnTo = DevLogin::returnTo($request);
 
-        if ($returnTo !== '' && parse_url($returnTo, PHP_URL_HOST) === $request->getHost()) {
+        if ($returnTo !== null) {
             $request->session()->put('url.intended', $returnTo);
         }
 
-        $intendedUrl = $signIn->signIn($request, $oidcUser);
+        $intendedUrl = $signIn->signIn($request, $oidcUser, freshSession: true);
         $request->session()->put(DevLogin::SESSION_KEY, true);
 
         Log::info('Dev login: signed in without Okta.', [

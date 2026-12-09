@@ -65,13 +65,21 @@ class OktaOidcServiceProvider extends ServiceProvider
             return;
         }
 
+        if (DevLogin::requested() && $this->app->environment('local') && DevLogin::configCached()) {
+            Log::warning('OKTA_OIDC_DEV_LOGIN is set but the config is cached, so the dev login route is not registered. Run php artisan config:clear.');
+
+            return;
+        }
+
         if (DevLogin::requested() && $this->app->environment('local')) {
             Log::warning('OKTA_OIDC_DEV_LOGIN is set but OKTA_OIDC_DEV_LOGIN_KEY is missing or shorter than ' . DevLogin::MIN_KEY_LENGTH . ' characters, so the dev login route is not registered.');
 
             return;
         }
 
-        if (DevLogin::requested()) {
+        // Not under APP_ENV=testing: a flag in a developer's local .env is read by
+        // the test suite too, and would log this on every test.
+        if (DevLogin::requested() && ! $this->app->runningUnitTests()) {
             Log::warning('OKTA_OIDC_DEV_LOGIN is set but APP_ENV is not local, so the dev login route is not registered. Remove the flag from this environment.', [
                 'environment' => $this->app->environment(),
             ]);

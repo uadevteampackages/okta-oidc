@@ -476,13 +476,18 @@ It is not meant to keep out an agent working in your checkout: the agent reads t
 
 Set these in your local `.env` only. Never put it in Vault: if it is set in any other
 environment the route is still not registered, and a warning is logged on every request so
-the stray flag gets noticed and removed.
+the stray flag gets noticed and removed (except under `APP_ENV=testing`, where the test suite
+reads your local `.env`). The dev login is also off while the config is cached
+(`php artisan config:clear`), and a route cache built while it was off leaves the route out
+(`php artisan route:clear`).
 
 A dev login runs the **same sign-in steps as the Okta callback**: your configured principal
-resolver and user bootstrapper, the same session reset when the user changes, and the same
-session keys. The only differences are that the claims come from you instead of Okta, there
-is no ID token (so logout stays local), and the session gets an `okta.dev_login` flag you can
-use to show a banner.
+resolver and user bootstrapper, and the same session keys, with the user built the way the
+Okta provider builds one. The differences are that the claims come from you instead of Okta,
+there is no ID token (so logout stays local), the session gets an `okta.dev_login` flag you
+can use to show a banner, and every dev login starts a fresh session, even for the same
+person, so retrying with fewer groups cannot keep state cached under the old ones. A real
+Okta sign-in after a dev login starts a fresh session too.
 
 Because the principal comes from your configured resolver, a dev login keeps whatever
 that resolver does with the UPN. With the default `UsernamePrincipalResolver`,
@@ -504,8 +509,8 @@ http://localhost:8000/auth/oidc/dev-login?key=<key>&upn=jdoe@crimson.ua.edu&grou
 | `upn` | `?upn=jdoe@crimson.ua.edu` | Required. The full UPN (Okta's `preferred_username`). The domain is required: `jdoe@ua.edu` and `jdoe@crimson.ua.edu` are different accounts, so a bare username is rejected |
 | `name`, `email` | `?name=Jane%20Doe` | Override those claims (default: the part of the UPN before `@`, and the UPN) |
 | `groups` | `?groups=App-Admins,App-Editors` | The `groups` claim (`?groups=` for none) |
-| `claims[...]` | `?claims[department]=OIT` | Any other raw claim your resolver, bootstrapper or `session_claims` read |
-| `return_to` | `?return_to=http://localhost:8000/reports` | Same-host URL to land on afterwards |
+| `claims[...]` | `?claims[department]=OIT` | Any other raw claim your resolver, bootstrapper or `session_claims` read. Values are text (or lists with `claims[x][]=`), so a claim compared to `true` or a number cannot be set |
+| `return_to` | `?return_to=/reports` | A path on the app, or an `http(s)` URL on the same host, to land on afterwards. Anything else is ignored |
 
 `upn`, `name`, `email` and `groups` win over the same names in `claims[...]`. The Okta ID
 (`sub`) defaults to `dev-<upn>`; set `claims[sub]` to use a real one. Without a UPN, or with
@@ -538,12 +543,13 @@ third-party package's guidance when it is listed there.
 
 ### Guarding it in your app
 
-Add a test so a change in how the app boots cannot quietly expose the route:
+The package's own tests cover the guards (environment, flag, key, cached config, cross-site
+requests). If you want a smoke check in your app that its test environment never exposes the
+route, this is enough; it does not test a deployed environment:
 
 ```php
-it('has no dev login outside local', function () {
-    expect(app()->environment('local'))->toBeFalse()
-        ->and(Route::has('okta-oidc.dev-login'))->toBeFalse();
+it('has no dev login in the test environment', function () {
+    expect(Route::has('okta-oidc.dev-login'))->toBeFalse();
 });
 ```
 
@@ -628,4 +634,4 @@ Publish with `php artisan vendor:publish --tag=okta-oidc-config`.
 - The `return_to` parameter is validated to be a **same-host URL** before being stored as the intended redirect.
 - **Unsafe methods** (POST, PUT, DELETE) are never automatically replayed after session expiry.
 - Federated logout clears both the local session and the Okta session.
-- The **dev login** route is registered only when `APP_ENV=local`, `OKTA_OIDC_DEV_LOGIN=true` and a key of at least 32 characters is set, and the controller checks again on every request, so a cached route list cannot expose it either. Each request needs the key (compared in constant time; 404 otherwise), and cross-site requests are refused. The flag set anywhere else is logged as a warning.
+- The **dev login** route is registered only when `APP_ENV=local`, `OKTA_OIDC_DEV_LOGIN=true` and a key of at least 32 characters is set, and the config is not cached; the controller checks again on every request, so a cached route list cannot expose it either. Each request needs the key (compared in constant time; 404 otherwise), and cross-site requests are refused. The flag set anywhere else is logged as a warning.

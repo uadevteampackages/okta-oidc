@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Cookie;
 use Throwable;
 use Ua\LaravelOktaOidc\Contracts\PrincipalResolver;
 use Ua\LaravelOktaOidc\Contracts\UserBootstrapper;
+use Ua\LaravelOktaOidc\Support\DevLogin;
 use Ua\LaravelOktaOidc\Support\OidcConfig;
 
 /**
@@ -30,16 +31,26 @@ class OidcSignIn
     /**
      * Sign the user in and return the URL to send them to next.
      *
+     * $freshSession always starts a new session, even for the same principal. The
+     * dev login uses it so each sign-in starts clean: signing in again with fewer
+     * groups must not keep app state cached under the old ones.
+     *
      * @param  \Laravel\Socialite\Two\User  $oidcUser
      */
-    public function signIn(Request $request, object $oidcUser): string
+    public function signIn(Request $request, object $oidcUser, bool $freshSession = false): string
     {
         $principal = $this->principalResolver->resolve($oidcUser, $request);
         $intendedUrl = $request->session()->pull('url.intended', OidcConfig::afterLoginRedirect());
 
         $previousPrincipal = $request->session()->get(OidcConfig::principalSessionKey());
 
-        if ($previousPrincipal === $principal) {
+        // A session that came from a dev login is never carried into another
+        // sign-in, so a real Okta session cannot keep the dev login flag or claims.
+        $keepSession = $previousPrincipal === $principal
+            && ! $freshSession
+            && ! $request->session()->has(DevLogin::SESSION_KEY);
+
+        if ($keepSession) {
             // The same person re-authenticating, typically after the token expired.
             // Keep their app state (forms, filters, cached lookups) and only rotate
             // the session ID. Drop the stored claims, though: the bootstrapper only
@@ -83,6 +94,7 @@ class OidcSignIn
                 OidcConfig::idTokenSessionKey(),
                 OidcConfig::expiresAtSessionKey(),
                 OidcConfig::authenticatedAtSessionKey(),
+                DevLogin::SESSION_KEY,
                 ...array_keys(OidcConfig::sessionClaims()),
             ]);
 
