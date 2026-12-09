@@ -3,6 +3,7 @@
 namespace Ua\LaravelOktaOidc;
 
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\ServiceProvider;
 use SocialiteProviders\Manager\SocialiteWasCalled;
 use SocialiteProviders\Okta\Provider as OktaProvider;
@@ -10,6 +11,7 @@ use Ua\LaravelOktaOidc\Contracts\PrincipalResolver;
 use Ua\LaravelOktaOidc\Contracts\UserBootstrapper;
 use Ua\LaravelOktaOidc\Http\Middleware\EnsureOidcSession;
 use Ua\LaravelOktaOidc\Session\OidcDatabaseSessionHandler;
+use Ua\LaravelOktaOidc\Support\DevLogin;
 use Ua\LaravelOktaOidc\Support\OidcConfig;
 
 class OktaOidcServiceProvider extends ServiceProvider
@@ -32,6 +34,7 @@ class OktaOidcServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->loadRoutesFrom(__DIR__ . '/../routes/web.php');
+        $this->registerDevLogin();
         $this->loadViewsFrom(__DIR__ . '/../resources/views', 'okta-oidc');
 
         $this->publishes([
@@ -48,6 +51,40 @@ class OktaOidcServiceProvider extends ServiceProvider
         );
 
         $this->registerDatabaseSessionHandler();
+    }
+
+    /**
+     * The dev login route exists only when DevLogin::enabled(): APP_ENV=local,
+     * OKTA_OIDC_DEV_LOGIN=true, a key of at least 32 characters, and no cached
+     * config. A flag that is set without the rest is logged, saying what is missing.
+     */
+    protected function registerDevLogin(): void
+    {
+        if (DevLogin::enabled()) {
+            $this->loadRoutesFrom(__DIR__ . '/../routes/dev-login.php');
+
+            return;
+        }
+
+        if (DevLogin::requested() && $this->app->environment('local') && DevLogin::configCached()) {
+            Log::warning('OKTA_OIDC_DEV_LOGIN is set but the config is cached, so the dev login route is not registered. Run php artisan config:clear.');
+
+            return;
+        }
+
+        if (DevLogin::requested() && $this->app->environment('local')) {
+            Log::warning('OKTA_OIDC_DEV_LOGIN is set but OKTA_OIDC_DEV_LOGIN_KEY is missing or shorter than ' . DevLogin::MIN_KEY_LENGTH . ' characters, so the dev login route is not registered.');
+
+            return;
+        }
+
+        // Not under APP_ENV=testing: a flag in a developer's local .env is read by
+        // the test suite too, and would log this on every test.
+        if (DevLogin::requested() && ! $this->app->runningUnitTests()) {
+            Log::warning('OKTA_OIDC_DEV_LOGIN is set but APP_ENV is not local, so the dev login route is not registered. On a developer machine set APP_ENV=local; anywhere else, remove the flag.', [
+                'environment' => $this->app->environment(),
+            ]);
+        }
     }
 
     /**
