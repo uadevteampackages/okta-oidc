@@ -1,0 +1,313 @@
+<?php
+
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Route;
+use Ua\LaravelOktaOidc\Contracts\PrincipalResolver;
+use Ua\LaravelOktaOidc\Contracts\UserBootstrapper;
+use Ua\LaravelOktaOidc\OktaOidcServiceProvider;
+use Ua\LaravelOktaOidc\Resolvers\UserPrincipalNamePrincipalResolver;
+use Ua\LaravelOktaOidc\Support\DevLogin;
+use Ua\LaravelOktaOidc\Support\OidcConfig;
+
+/**
+ * Run the provider's dev login registration again with the current environment and
+ * config, the way it runs at boot.
+ */
+const DEV_LOGIN_KEY = '0123456789abcdef0123456789abcdef';
+
+function registerDevLogin(string $environment, bool $flag, ?string $key = DEV_LOGIN_KEY): void
+{
+    app()->detectEnvironment(fn () => $environment);
+    config(['okta-oidc.dev_login.enabled' => $flag, 'okta-oidc.dev_login.key' => $key]);
+
+    (fn () => $this->registerDevLogin())->call(new OktaOidcServiceProvider(app()));
+
+    app('router')->getRoutes()->refreshNameLookups();
+}
+
+/**
+ * Bind a user bootstrapper that keeps the OIDC user it was given.
+ */
+function recordingBootstrapper(): object
+{
+    $bootstrapper = new class implements UserBootstrapper {
+        public ?object $oidcUser = null;
+
+        public function bootstrap(Request $request, string $principal, object $oidcUser): void
+        {
+            $this->oidcUser = $oidcUser;
+        }
+    };
+    app()->instance(UserBootstrapper::class, $bootstrapper);
+
+    return $bootstrapper;
+}
+
+function devLoginUrl(array $query = [], ?string $key = DEV_LOGIN_KEY): string
+{
+    return route(OidcConfig::routeName('dev-login'), $key === null ? $query : ['key' => $key, ...$query]);
+}
+
+const DEV_ADMIN = ['upn' => 'DevAdmin@ua.edu', 'name' => 'Dev Admin', 'groups' => 'App-Admins'];
+
+it('does not register the route without the flag', function () {
+    registerDevLogin('local', false);
+
+    expect(Route::has(OidcConfig::routeName('dev-login')))->toBeFalse();
+});
+
+it('does not register the route outside local, and logs the stray flag', function (string $environment) {
+    Log::spy();
+
+    registerDevLogin($environment, true);
+
+    expect(Route::has(OidcConfig::routeName('dev-login')))->toBeFalse();
+    Log::shouldHaveReceived('warning')->once();
+})->with(['production', 'test', 'testing', 'staging']);
+
+it('does not register the route without a key, and says why', function (?string $key) {
+    Log::spy();
+
+    registerDevLogin('local', true, $key);
+
+    expect(Route::has(OidcConfig::routeName('dev-login')))->toBeFalse();
+    Log::shouldHaveReceived('warning')->once()->withArgs(fn ($message) => str_contains($message, 'OKTA_OIDC_DEV_LOGIN_KEY'));
+})->with([
+    'missing' => [null],
+    'empty' => [''],
+    'too short' => ['secret'],
+    'blank padding' => [str_repeat(' ', 40)],
+]);
+
+it('returns 404 for a missing or wrong key', function (?string $key) {
+    registerDevLogin('local', true);
+
+    $this->get(devLoginUrl(DEV_ADMIN, $key))->assertNotFound();
+    $this->get(devLoginUrl([], $key))->assertNotFound();
+
+    expect(session()->has(OidcConfig::principalSessionKey()))->toBeFalse();
+})->with([
+    'missing' => [null],
+    'wrong' => [str_repeat('x', 32)],
+    'prefix' => [substr(DEV_LOGIN_KEY, 0, 31)],
+]);
+
+it('returns 404 for a request another site started, even with the key', function () {
+    registerDevLogin('local', true);
+
+    $this->withHeader('Sec-Fetch-Site', 'cross-site')
+        ->get(devLoginUrl(DEV_ADMIN))
+        ->assertNotFound();
+
+    expect(session()->has(OidcConfig::principalSessionKey()))->toBeFalse();
+});
+
+it('allows a request opened directly or from the app itself', function (string $site) {
+    registerDevLogin('local', true);
+
+    $this->withHeader('Sec-Fetch-Site', $site)
+        ->get(devLoginUrl(DEV_ADMIN))
+        ->assertRedirect('/');
+})->with(['none', 'same-origin', 'same-site']);
+
+it('treats a flag that is not a true value as off', function () {
+    registerDevLogin('local', false);
+    config(['okta-oidc.dev_login.enabled' => 'no']);
+
+    expect(DevLogin::enabled())->toBeFalse();
+});
+
+it('returns 404 from a route registered earlier once the app is no longer local', function () {
+    registerDevLogin('local', true);
+    app()->detectEnvironment(fn () => 'production');
+
+    $this->get(devLoginUrl(DEV_ADMIN))->assertNotFound();
+
+    expect(session()->has(OidcConfig::principalSessionKey()))->toBeFalse();
+});
+
+it('signs in through the normal sign-in steps', function () {
+    registerDevLogin('local', true);
+
+    $this->get(devLoginUrl(DEV_ADMIN))->assertRedirect('/');
+
+    expect(session(OidcConfig::principalSessionKey()))->toBe('devadmin')
+        ->and(session('okta.name'))->toBe('Dev Admin')
+        ->and(session('okta.email'))->toBe('DevAdmin@ua.edu')
+        ->and(session('okta.raw_claims.groups'))->toBe(['App-Admins'])
+        ->and(session(OidcConfig::authenticatedAtSessionKey()))->not->toBeNull()
+        ->and(session(OidcConfig::expiresAtSessionKey()))->not->toBeNull()
+        ->and(session(OidcConfig::idTokenSessionKey()))->toBeNull()
+        ->and(session(DevLogin::SESSION_KEY))->toBeTrue();
+});
+
+it('signs in any UPN with the given groups', function () {
+    registerDevLogin('local', true);
+
+    $this->get(devLoginUrl(['upn' => 'jdoe@ua.edu', 'groups' => 'A, B,,']))->assertRedirect('/');
+
+    expect(session(OidcConfig::principalSessionKey()))->toBe('jdoe')
+        ->and(session('okta.email'))->toBe('jdoe@ua.edu')
+        ->and(session('okta.raw_claims.groups'))->toBe(['A', 'B']);
+});
+
+it('sets arbitrary claims and an empty group list', function () {
+    registerDevLogin('local', true);
+
+    $this->get(devLoginUrl([
+        ...DEV_ADMIN,
+        'groups' => '',
+        'claims' => ['department' => 'OIT'],
+    ]))->assertRedirect('/');
+
+    expect(session(OidcConfig::principalSessionKey()))->toBe('devadmin')
+        ->and(session('okta.raw_claims.groups'))->toBe([])
+        ->and(session('okta.raw_claims.department'))->toBe('OIT');
+});
+
+it('rejects a UPN without a domain instead of guessing one', function (string $upn) {
+    registerDevLogin('local', true);
+
+    $this->get(devLoginUrl(['upn' => $upn]))
+        ->assertStatus(422)
+        ->assertSee('not a full UPN');
+
+    expect(session()->has(OidcConfig::principalSessionKey()))->toBeFalse();
+})->with(['jdoe', 'jdoe@', '@ua.edu', 'jdoe@ua', 'jdoe@ua.edu@crimson.ua.edu']);
+
+it('rejects the ?user= and ?as= parameters', function (array $query) {
+    registerDevLogin('local', true);
+
+    $this->get(devLoginUrl($query))
+        ->assertStatus(422)
+        ->assertSee('Use ?upn=');
+
+    expect(session()->has(OidcConfig::principalSessionKey()))->toBeFalse();
+})->with([
+    'user' => [['user' => 'jdoe']],
+    'as' => [['as' => 'admin']],
+]);
+
+it('explains how to use it, in plain text, when no UPN is given', function () {
+    registerDevLogin('local', true);
+
+    $this->get(devLoginUrl())
+        ->assertStatus(422)
+        ->assertHeader('Content-Type', 'text/plain; charset=UTF-8')
+        ->assertContent(DevLogin::USAGE);
+
+    expect(session()->has(OidcConfig::principalSessionKey()))->toBeFalse();
+});
+
+it('derives the Okta ID from the whole UPN unless claims[sub] is given', function () {
+    $bootstrapper = recordingBootstrapper();
+    registerDevLogin('local', true);
+
+    $this->get(devLoginUrl(['upn' => 'other@crimson.ua.edu']))->assertRedirect('/');
+    expect($bootstrapper->oidcUser->getId())->toBe('dev-other@crimson.ua.edu')
+        ->and($bootstrapper->oidcUser->getEmail())->toBe('other@crimson.ua.edu');
+
+    $this->get(devLoginUrl(['upn' => 'other@crimson.ua.edu', 'claims' => ['sub' => '00uREAL']]))->assertRedirect('/');
+    expect($bootstrapper->oidcUser->getId())->toBe('00uREAL');
+});
+
+it('signs in the ?upn= account even if claims carry another preferred_username', function () {
+    $bootstrapper = recordingBootstrapper();
+    registerDevLogin('local', true);
+
+    $this->get(devLoginUrl([
+        'upn' => 'jdoe@crimson.ua.edu',
+        'claims' => ['preferred_username' => 'someone@ua.edu'],
+    ]))->assertRedirect('/');
+
+    expect($bootstrapper->oidcUser->getRaw()['preferred_username'])->toBe('jdoe@crimson.ua.edu');
+});
+
+it('passes the full UPN to the resolver, so same-name accounts in different domains stay apart', function () {
+    config(['okta-oidc.principal_resolver' => UserPrincipalNamePrincipalResolver::class]);
+    app()->bind(PrincipalResolver::class, UserPrincipalNamePrincipalResolver::class);
+    $bootstrapper = recordingBootstrapper();
+    registerDevLogin('local', true);
+
+    $this->get(devLoginUrl(['upn' => 'jbstowe@ua.edu']))->assertRedirect('/');
+    $staff = [session(OidcConfig::principalSessionKey()), $bootstrapper->oidcUser->getId()];
+
+    $this->get(devLoginUrl(['upn' => 'jbstowe@crimson.ua.edu']))->assertRedirect('/');
+    $student = [session(OidcConfig::principalSessionKey()), $bootstrapper->oidcUser->getId()];
+
+    expect($staff)->toBe(['jbstowe@ua.edu', 'dev-jbstowe@ua.edu'])
+        ->and($student)->toBe(['jbstowe@crimson.ua.edu', 'dev-jbstowe@crimson.ua.edu'])
+        ->and($bootstrapper->oidcUser->getRaw()['preferred_username'])->toBe('jbstowe@crimson.ua.edu');
+});
+
+it('keeps what the default username resolver does with the domain, as a real sign-in would', function () {
+    registerDevLogin('local', true);
+
+    $this->get(devLoginUrl(['upn' => 'jbstowe@crimson.ua.edu']))->assertRedirect('/');
+
+    expect(session(OidcConfig::principalSessionKey()))->toBe('jbstowe')
+        ->and(session('okta.raw_claims.preferred_username'))->toBe('jbstowe@crimson.ua.edu');
+});
+
+it('passes the okta-oidc.auth middleware afterwards', function () {
+    Route::middleware(['web', 'okta-oidc.auth'])->get('/protected', fn () => 'secret');
+    registerDevLogin('local', true);
+
+    $this->get('/protected')->assertRedirect(route(OidcConfig::routeName('login')));
+
+    // The middleware stored /protected as the intended URL.
+    $this->get(devLoginUrl(DEV_ADMIN))->assertRedirect(url('/protected'));
+    $this->get('/protected')->assertOk()->assertSee('secret');
+});
+
+it('honors a same-host return_to and ignores another host', function () {
+    registerDevLogin('local', true);
+
+    $this->get(devLoginUrl([...DEV_ADMIN, 'return_to' => url('/reports')]))
+        ->assertRedirect(url('/reports'));
+
+    $this->get(devLoginUrl([...DEV_ADMIN, 'return_to' => 'https://evil.example/']))
+        ->assertRedirect('/');
+});
+
+it('runs the app\'s own user bootstrapper', function () {
+    $bootstrapper = new class implements UserBootstrapper {
+        public ?string $principal = null;
+
+        public array $raw = [];
+
+        public function bootstrap(Request $request, string $principal, object $oidcUser): void
+        {
+            $this->principal = $principal;
+            $this->raw = $oidcUser->getRaw();
+        }
+    };
+    app()->instance(UserBootstrapper::class, $bootstrapper);
+    registerDevLogin('local', true);
+
+    $this->get(devLoginUrl(DEV_ADMIN))->assertRedirect('/');
+
+    expect($bootstrapper->principal)->toBe('devadmin')
+        ->and($bootstrapper->raw['groups'])->toBe(['App-Admins']);
+});
+
+it('clears the previous user\'s session when switching users', function () {
+    registerDevLogin('local', true);
+
+    $this->withSession([OidcConfig::principalSessionKey() => 'someone', 'isAdmin' => 'Y'])
+        ->get(devLoginUrl(['upn' => 'jdoe@ua.edu']))
+        ->assertRedirect('/');
+
+    expect(session(OidcConfig::principalSessionKey()))->toBe('jdoe')
+        ->and(session()->has('isAdmin'))->toBeFalse();
+});
+
+it('logs out locally, since there is no Okta session to end', function () {
+    registerDevLogin('local', true);
+
+    $this->get(devLoginUrl(DEV_ADMIN));
+
+    $this->get(route(OidcConfig::routeName('logout')))
+        ->assertRedirect(route(OidcConfig::routeName('logged-out')));
+});

@@ -78,4 +78,21 @@ return [
 
     'expired_request_status' => 419,
     'federated_logout' => true,
+
+    // Local-only sign-in that skips Okta, for developers and AI agents testing the
+    // app in a browser. It signs in through the same principal resolver and user
+    // bootstrapper as the Okta callback, with claims you choose. The route exists
+    // only when this is true AND APP_ENV is 'local'; never set it in Vault.
+    'dev_login' => [
+        'enabled' => env('OKTA_OIDC_DEV_LOGIN', false),
+
+        // Required on every dev login request as ?key=. Random, at least 32
+        // characters, local .env only. Without it the route is not registered.
+        // php -r 'echo bin2hex(random_bytes(16)), PHP_EOL;'
+        'key' => env('OKTA_OIDC_DEV_LOGIN_KEY'),
+
+        // Seconds until the session expires in 'token' mode (Okta's expires_in).
+        'expires_in' => 28800,
+
+    ],
 ];

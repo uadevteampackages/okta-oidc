@@ -3,6 +3,7 @@
 namespace Ua\LaravelOktaOidc;
 
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\ServiceProvider;
 use SocialiteProviders\Manager\SocialiteWasCalled;
 use SocialiteProviders\Okta\Provider as OktaProvider;
@@ -10,6 +11,7 @@ use Ua\LaravelOktaOidc\Contracts\PrincipalResolver;
 use Ua\LaravelOktaOidc\Contracts\UserBootstrapper;
 use Ua\LaravelOktaOidc\Http\Middleware\EnsureOidcSession;
 use Ua\LaravelOktaOidc\Session\OidcDatabaseSessionHandler;
+use Ua\LaravelOktaOidc\Support\DevLogin;
 use Ua\LaravelOktaOidc\Support\OidcConfig;
 
 class OktaOidcServiceProvider extends ServiceProvider
@@ -32,6 +34,7 @@ class OktaOidcServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->loadRoutesFrom(__DIR__ . '/../routes/web.php');
+        $this->registerDevLogin();
         $this->loadViewsFrom(__DIR__ . '/../resources/views', 'okta-oidc');
 
         $this->publishes([
@@ -48,6 +51,31 @@ class OktaOidcServiceProvider extends ServiceProvider
         );
 
         $this->registerDatabaseSessionHandler();
+    }
+
+    /**
+     * The dev login route exists only with OKTA_OIDC_DEV_LOGIN=true and APP_ENV=local.
+     * The flag set anywhere else is a mistake worth seeing, so it is logged.
+     */
+    protected function registerDevLogin(): void
+    {
+        if (DevLogin::enabled()) {
+            $this->loadRoutesFrom(__DIR__ . '/../routes/dev-login.php');
+
+            return;
+        }
+
+        if (DevLogin::requested() && $this->app->environment('local')) {
+            Log::warning('OKTA_OIDC_DEV_LOGIN is set but OKTA_OIDC_DEV_LOGIN_KEY is missing or shorter than ' . DevLogin::MIN_KEY_LENGTH . ' characters, so the dev login route is not registered.');
+
+            return;
+        }
+
+        if (DevLogin::requested()) {
+            Log::warning('OKTA_OIDC_DEV_LOGIN is set but APP_ENV is not local, so the dev login route is not registered. Remove the flag from this environment.', [
+                'environment' => $this->app->environment(),
+            ]);
+        }
     }
 
     /**

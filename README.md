@@ -137,6 +137,7 @@ The package registers these routes under the `auth/oidc` prefix (configurable):
 | `GET`      | `/auth/oidc/expired`   | `okta-oidc.expired`   | Session expired page           |
 | `GET`      | `/auth/oidc/failed`    | `okta-oidc.failed`    | Sign-in failed page            |
 | `GET`      | `/auth/oidc/logged-out`| `okta-oidc.logged-out` | Logout confirmation page      |
+| `GET`      | `/auth/oidc/dev-login` | `okta-oidc.dev-login` | Sign in without Okta; **local only** and off by default ([Dev Login](#dev-login-local-only)) |
 
 ## Principal Resolvers
 
@@ -452,6 +453,100 @@ Things to know about `app`:
   it); its time is just not enforced.
 - The value is case-insensitive; anything other than `app` uses `token`.
 
+## Dev Login (local only)
+
+For local testing, by a developer or by an AI agent driving a browser, the package can sign
+someone in without Okta. It is off by default and only exists when **all three** of these hold:
+
+- `APP_ENV=local`
+- `OKTA_OIDC_DEV_LOGIN=true`
+- `OKTA_OIDC_DEV_LOGIN_KEY` is a random value of at least 32 characters
+
+```dotenv
+OKTA_OIDC_DEV_LOGIN=true
+OKTA_OIDC_DEV_LOGIN_KEY=   # php -r 'echo bin2hex(random_bytes(16)), PHP_EOL;'
+```
+
+Every request must include the key as `?key=`; a missing or wrong key gets a 404. The key is
+what stops another website from signing your browser in by sending it to this URL while the
+app runs locally, since that site cannot know it. As a second check, a request the browser
+marks as started by another site (`Sec-Fetch-Site: cross-site`) is refused even with the key.
+It is not meant to keep out an agent working in your checkout: the agent reads the key from
+`.env`, which is how it signs in. It does not need hashing for the same reason.
+
+Set these in your local `.env` only. Never put it in Vault: if it is set in any other
+environment the route is still not registered, and a warning is logged on every request so
+the stray flag gets noticed and removed.
+
+A dev login runs the **same sign-in steps as the Okta callback**: your configured principal
+resolver and user bootstrapper, the same session reset when the user changes, and the same
+session keys. The only differences are that the claims come from you instead of Okta, there
+is no ID token (so logout stays local), and the session gets an `okta.dev_login` flag you can
+use to show a banner.
+
+Because the principal comes from your configured resolver, a dev login keeps whatever
+that resolver does with the UPN. With the default `UsernamePrincipalResolver`,
+`jdoe@ua.edu` and `jdoe@crimson.ua.edu` both become the principal `jdoe`, exactly as they
+do through Okta. Use `UserPrincipalNamePrincipalResolver` if your app has to tell them apart.
+
+### Signing in
+
+Open `GET /auth/oidc/dev-login` (route `okta-oidc.dev-login`) with the key and a UPN. It signs
+in straight away and redirects, so an agent can just open the URL:
+
+```
+http://localhost:8000/auth/oidc/dev-login?key=<key>&upn=jdoe@crimson.ua.edu&groups=App-Admins
+```
+
+| Parameter | Example | Meaning |
+|---|---|---|
+| `key` | `?key=3f9c…` | Required. `OKTA_OIDC_DEV_LOGIN_KEY` from `.env` |
+| `upn` | `?upn=jdoe@crimson.ua.edu` | Required. The full UPN (Okta's `preferred_username`). The domain is required: `jdoe@ua.edu` and `jdoe@crimson.ua.edu` are different accounts, so a bare username is rejected |
+| `name`, `email` | `?name=Jane%20Doe` | Override those claims (default: the part of the UPN before `@`, and the UPN) |
+| `groups` | `?groups=App-Admins,App-Editors` | The `groups` claim (`?groups=` for none) |
+| `claims[...]` | `?claims[department]=OIT` | Any other raw claim your resolver, bootstrapper or `session_claims` read |
+| `return_to` | `?return_to=http://localhost:8000/reports` | Same-host URL to land on afterwards |
+
+`upn`, `name`, `email` and `groups` win over the same names in `claims[...]`. The Okta ID
+(`sub`) defaults to `dev-<upn>`; set `claims[sub]` to use a real one. Without a UPN, or with
+an incomplete one, the route answers 422 with a plain-text explanation of these parameters.
+
+Without `return_to`, it goes to the page the `okta-oidc.auth` middleware stored (if you were
+bounced from a protected page) or to `redirects.after_login`.
+
+Signing in as a regular user and trying the admin pages is the quickest way to check
+authorization.
+
+If your bootstrapper looks users up in the database (`EloquentUserBootstrapper` matches by
+email), a dev login creates or updates that row just like a real sign-in does. Check which
+database your local `.env` points at before letting an agent loose.
+
+### Using it from an AI agent
+
+The package ships [Laravel Boost](https://github.com/laravel/boost) guidance, so agents in
+your app learn about the dev login without you writing instructions:
+
+- `resources/boost/guidelines/core.blade.php`: a few lines Boost adds to the app's
+  `CLAUDE.md`/`AGENTS.md`: use the dev login to sign in, never edit auth code to get around it.
+- `resources/boost/skills/okta-oidc-dev-login/SKILL.md`: the full how-to (turning it on, the
+  URL and parameters, working out which claims the app reads, reading errors), loaded by the
+  agent when it needs to sign in.
+
+To turn it on, add `ua/okta-oidc` to `packages` in the app's `boost.json` and run
+`php artisan boost:update` (`ua-configure-laravel-app` does this). Boost only adds a
+third-party package's guidance when it is listed there.
+
+### Guarding it in your app
+
+Add a test so a change in how the app boots cannot quietly expose the route:
+
+```php
+it('has no dev login outside local', function () {
+    expect(app()->environment('local'))->toBeFalse()
+        ->and(Route::has('okta-oidc.dev-login'))->toBeFalse();
+});
+```
+
 ## Middleware Behavior
 
 The `okta-oidc.auth` middleware protects routes by checking for a valid OIDC session. It handles expired sessions differently based on the request type:
@@ -522,6 +617,9 @@ Publish with `php artisan vendor:publish --tag=okta-oidc-config`.
 | `messages.logged_out` | Signed out message | Shown on logged-out page |
 | `expired_request_status` | `419` | HTTP status for expired JSON responses |
 | `federated_logout` | `true` | Enable Okta federated logout |
+| `dev_login.enabled` | `false` (`OKTA_OIDC_DEV_LOGIN`) | Turn on the dev login; also requires `APP_ENV=local` and a key |
+| `dev_login.key` | `null` (`OKTA_OIDC_DEV_LOGIN_KEY`) | Required `?key=` value, at least 32 characters; without it the route is not registered |
+| `dev_login.expires_in` | `28800` | Seconds until a dev session expires in `token` mode |
 
 ## Security Notes
 
@@ -530,3 +628,4 @@ Publish with `php artisan vendor:publish --tag=okta-oidc-config`.
 - The `return_to` parameter is validated to be a **same-host URL** before being stored as the intended redirect.
 - **Unsafe methods** (POST, PUT, DELETE) are never automatically replayed after session expiry.
 - Federated logout clears both the local session and the Okta session.
+- The **dev login** route is registered only when `APP_ENV=local`, `OKTA_OIDC_DEV_LOGIN=true` and a key of at least 32 characters is set, and the controller checks again on every request, so a cached route list cannot expose it either. Each request needs the key (compared in constant time; 404 otherwise), and cross-site requests are refused. The flag set anywhere else is logged as a warning.
