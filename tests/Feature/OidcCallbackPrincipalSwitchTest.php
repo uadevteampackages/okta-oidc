@@ -42,7 +42,7 @@ it('clears the previous user\'s session when a different person signs in', funct
     expect(session()->has('isAdmin'))->toBeFalse();
     // SessionUserBootstrapper skips unfilled claims, so a stale name must not survive.
     expect(session()->has('okta.name'))->toBeFalse();
-    expect(session()->token())->not->toBe('csrf-token-of-user-a');
+    expect(session()->token())->toBeString()->not->toBe('csrf-token-of-user-a');
 });
 
 it('keeps app session data when the same person signs in again', function () {

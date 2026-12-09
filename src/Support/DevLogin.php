@@ -126,7 +126,7 @@ class DevLogin
     public static function authorized(Request $request): bool
     {
         $key = static::key();
-        $given = $request->query('key', $request->input('key'));
+        $given = $request->query('key');
 
         if ($key === null || ! is_string($given) || ! hash_equals($key, $given)) {
             return false;

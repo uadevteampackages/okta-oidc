@@ -80,7 +80,8 @@ Every dev login starts a fresh session, so open the URL again to switch users or
 retry the same user with other claims; nothing the app kept in the session carries over. To sign out, open `<APP_URL>/auth/oidc/logout`.
 
 Outside a browser (curl, an HTTP client), keep the session cookie between requests, for
-example `curl -c jar -b jar -L '<url>'`.
+example `curl -g -c jar -b jar -L '<url>'` (`-g` stops curl reading the `[ ]` in
+`claims[...]` as a pattern; without it curl fails with "bad range in URL").
 
 ## 4. Read the result
 

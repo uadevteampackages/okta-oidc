@@ -54,8 +54,9 @@ class OktaOidcServiceProvider extends ServiceProvider
     }
 
     /**
-     * The dev login route exists only with OKTA_OIDC_DEV_LOGIN=true and APP_ENV=local.
-     * The flag set anywhere else is a mistake worth seeing, so it is logged.
+     * The dev login route exists only when DevLogin::enabled(): APP_ENV=local,
+     * OKTA_OIDC_DEV_LOGIN=true, a key of at least 32 characters, and no cached
+     * config. A flag that is set without the rest is logged, saying what is missing.
      */
     protected function registerDevLogin(): void
     {

@@ -567,3 +567,34 @@ it('maps claims onto the user the way the Okta provider does', function () {
         ->and($user->last_name)->toBe('Doe')
         ->and($user->email_verified)->toBeFalse();
 });
+
+it('matches return_to against the port and scheme the app is served on', function (string $origin, string $returnTo, bool $accepted) {
+    registerDevLogin('local', true);
+
+    $path = parse_url(devLoginUrl([...DEV_ADMIN, 'return_to' => $returnTo]));
+    $response = $this->get($origin . $path['path'] . '?' . $path['query']);
+
+    $accepted
+        ? $response->assertRedirect($returnTo)
+        : $response->assertRedirect('/');
+})->with([
+    'same port' => ['http://localhost:8000', 'http://localhost:8000/reports', true],
+    'default port on a non-default origin' => ['http://localhost:8000', 'http://localhost/reports', false],
+    'https default port' => ['https://app.test', 'https://app.test/reports', true],
+    'https explicit 443' => ['https://app.test', 'https://app.test:443/reports', true],
+    'http on an https origin' => ['https://app.test', 'http://app.test/reports', false],
+]);
+
+it('does not accept a dev login session where the dev login is off', function () {
+    Route::middleware(['web', 'okta-oidc.auth'])->get('/protected', fn () => 'secret');
+    registerDevLogin('local', true);
+
+    $this->get(devLoginUrl(DEV_ADMIN))->assertRedirect('/');
+    $this->get('/protected')->assertOk();
+
+    // The same session read by an app where the dev login is not enabled, such as
+    // a deployed test app sharing the local .env's APP_KEY and sessions table.
+    config(['okta-oidc.dev_login.enabled' => false]);
+
+    $this->get('/protected')->assertRedirect();
+});

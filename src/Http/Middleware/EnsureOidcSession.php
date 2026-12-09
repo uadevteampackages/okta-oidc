@@ -12,6 +12,7 @@ use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 use Ua\LaravelOktaOidc\Auth\OidcGuardUser;
 use Ua\LaravelOktaOidc\Http\Concerns\RespondsToInertia;
+use Ua\LaravelOktaOidc\Support\DevLogin;
 use Ua\LaravelOktaOidc\Support\OidcConfig;
 
 class EnsureOidcSession
@@ -83,6 +84,13 @@ class EnsureOidcSession
     protected function hasValidSession(Request $request): bool
     {
         if (! filled($request->session()->get(OidcConfig::principalSessionKey()))) {
+            return false;
+        }
+
+        // A dev login session is only good where the dev login is on. A local .env
+        // pulled from Vault can share the deployed test app's APP_KEY and sessions
+        // table, so the deployed app must not accept a session a dev login wrote.
+        if ($request->session()->get(DevLogin::SESSION_KEY) && ! DevLogin::enabled()) {
             return false;
         }
 
