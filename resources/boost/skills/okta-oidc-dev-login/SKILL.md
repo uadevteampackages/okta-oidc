@@ -67,8 +67,8 @@ Open this URL in the browser you are testing with (the session cookie stays in t
 | `upn` | yes | The full UPN, Okta's `preferred_username`, domain included. `jdoe@ua.edu` and `jdoe@crimson.ua.edu` are different accounts; a bare `jdoe` is rejected |
 | `groups` | no | Comma-separated group names; `groups=` for none |
 | `name`, `email` | no | Default to the part of the UPN before the `@`, and the UPN |
-| `claims[<claim>]` | no | Any other claim, for example `claims[department]=OIT`; `claims[sub]=<Okta ID>` if the app looks users up by Okta ID; `claims[given_name]`, `claims[family_name]`, `claims[nickname]` fill the matching user properties as Okta's would. Values arrive as text (`claims[x][]=` for a list), so a claim the app compares to `true` or a number cannot be set this way |
-| `return_to` | no | A path on the app (`/reports`) or a URL on the same host to land on afterwards |
+| `claims[<claim>]` | no | Any other claim, for example `claims[department]=OIT`; `claims[sub]=<Okta ID>` if the app looks users up by Okta ID; `claims[given_name]`, `claims[family_name]`, `claims[nickname]` fill the matching user properties as Okta's would. Values arrive as text (`claims[x][]=` for a list; `claims[groups]` is split on commas like `groups`), so a claim the app compares to `true` or a number cannot be set this way |
+| `return_to` | no | A path on the app (`/reports`) to land on afterwards; a full URL must have the app's own scheme, host and port |
 
 URL-encode the values. Example:
 

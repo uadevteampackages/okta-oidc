@@ -46,12 +46,17 @@ class DevLogin
     }
 
     /**
-     * Whether a config cache file exists (what Application::configurationIsCached()
-     * checks; read directly so the check is the same under every application class).
+     * Whether the config is cached: this application booted from a cache (which a
+     * long-running worker keeps after the file is removed), or a cache file exists
+     * now. The file is read directly as well because test application classes may
+     * override configurationIsCached().
      */
     public static function configCached(): bool
     {
-        return is_file(app()->getCachedConfigPath());
+        $app = app();
+
+        return ($app->bound('config_loaded_from_cache') && $app->make('config_loaded_from_cache') === true)
+            || is_file($app->getCachedConfigPath());
     }
 
     /**
@@ -75,14 +80,14 @@ class DevLogin
 
     /**
      * A safe place to land after signing in: a path on this app (/reports) or an
-     * http(s) URL on this host. Anything else, including backslashes and
+     * http(s) URL with this request's scheme, host and port. Anything else, including backslashes and
      * user info that browsers and parse_url() read differently, is ignored.
      */
     public static function returnTo(Request $request): ?string
     {
         $value = $request->query('return_to');
 
-        if (! is_string($value) || $value === '' || preg_match('/[\\\\\s]/', $value) === 1) {
+        if (! is_string($value) || $value === '' || preg_match('/[\\\\\s\x00-\x1F\x7F]/', $value) === 1) {
             return null;
         }
 
@@ -92,10 +97,17 @@ class DevLogin
 
         $parts = parse_url($value);
 
-        if (! is_array($parts)
-            || ! in_array(strtolower($parts['scheme'] ?? ''), ['http', 'https'], true)
-            || isset($parts['user']) || isset($parts['pass'])
-            || ($parts['host'] ?? null) !== $request->getHost()) {
+        if (! is_array($parts) || isset($parts['user']) || isset($parts['pass'])) {
+            return null;
+        }
+
+        $scheme = strtolower($parts['scheme'] ?? '');
+        $port = $parts['port'] ?? ($scheme === 'https' ? 443 : 80);
+
+        if (! in_array($scheme, ['http', 'https'], true)
+            || $scheme !== $request->getScheme()
+            || strtolower($parts['host'] ?? '') !== strtolower($request->getHost())
+            || (int) $port !== (int) $request->getPort()) {
             return null;
         }
 
@@ -162,6 +174,12 @@ class DevLogin
         }
 
         $extra = $request->query('claims');
+
+        if (is_array($extra) && ! $request->has('groups') && array_key_exists('groups', $extra)) {
+            // groups is the claim most likely to be passed here; read it as a list
+            // the same way ?groups= is, so claims[groups]=A,B is not one string.
+            $extra['groups'] = static::list($extra['groups']);
+        }
 
         if (is_array($extra)) {
             // The explicit parameters win over the same names in claims[...].

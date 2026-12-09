@@ -446,7 +446,62 @@ it('ignores a return_to that could send the browser to another site', function (
     'user info' => ['http://user@localhost/'],
     'javascript' => ['javascript://localhost/%0Aalert(1)'],
     'other host' => ['https://evil.example/'],
+    'other port' => ['http://localhost:9999/x'],
+    'other scheme' => ['https://localhost/x'],
+    'control character' => ["/x\x00y"],
+    'delete character' => ["/x\x7Fy"],
 ]);
+
+it('accepts a same-origin URL whatever the case of its host', function () {
+    registerDevLogin('local', true);
+
+    $this->get(devLoginUrl([...DEV_ADMIN, 'return_to' => 'http://LOCALHOST/reports']))
+        ->assertRedirect('http://LOCALHOST/reports');
+});
+
+it('does not record the key in the previous URL when it refuses a request', function () {
+    registerDevLogin('local', true);
+
+    $this->withHeader('Sec-Fetch-Site', 'cross-site')
+        ->get(devLoginUrl(DEV_ADMIN))
+        ->assertNotFound();
+
+    expect((string) session()->previousUrl())->not->toContain(DEV_LOGIN_KEY);
+});
+
+it('stays off in an application that booted from a cached config, even once the file is gone', function () {
+    registerDevLogin('local', true);
+    app()->instance('config_loaded_from_cache', true);
+
+    expect(DevLogin::enabled())->toBeFalse();
+    $this->get(devLoginUrl(DEV_ADMIN))->assertNotFound();
+});
+
+it('reads claims[groups] as a list, like ?groups=', function () {
+    registerDevLogin('local', true);
+
+    $this->get(devLoginUrl(['upn' => 'jdoe@ua.edu', 'claims' => ['groups' => 'A, B']]))->assertRedirect('/');
+
+    expect(session('okta.raw_claims.groups'))->toBe(['A', 'B']);
+});
+
+it('gives the new session a CSRF token before the bootstrapper runs', function () {
+    $token = null;
+    app()->instance(UserBootstrapper::class, new class($token) implements UserBootstrapper {
+        public function __construct(public mixed &$token) {}
+
+        public function bootstrap(Request $request, string $principal, object $oidcUser): void
+        {
+            $this->token = $request->session()->token();
+        }
+    });
+    registerDevLogin('local', true);
+
+    $this->withSession(['_token' => 'old-token'])->get(devLoginUrl(DEV_ADMIN))->assertRedirect('/');
+
+    expect($token)->toBeString()->not->toBe('old-token')
+        ->and(session()->token())->toBe($token);
+});
 
 it('answers 422 instead of failing for array parameters', function (array $query) {
     registerDevLogin('local', true);

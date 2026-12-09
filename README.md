@@ -509,8 +509,8 @@ http://localhost:8000/auth/oidc/dev-login?key=<key>&upn=jdoe@crimson.ua.edu&grou
 | `upn` | `?upn=jdoe@crimson.ua.edu` | Required. The full UPN (Okta's `preferred_username`). The domain is required: `jdoe@ua.edu` and `jdoe@crimson.ua.edu` are different accounts, so a bare username is rejected |
 | `name`, `email` | `?name=Jane%20Doe` | Override those claims (default: the part of the UPN before `@`, and the UPN) |
 | `groups` | `?groups=App-Admins,App-Editors` | The `groups` claim (`?groups=` for none) |
-| `claims[...]` | `?claims[department]=OIT` | Any other raw claim your resolver, bootstrapper or `session_claims` read. Values are text (or lists with `claims[x][]=`), so a claim compared to `true` or a number cannot be set |
-| `return_to` | `?return_to=/reports` | A path on the app, or an `http(s)` URL on the same host, to land on afterwards. Anything else is ignored |
+| `claims[...]` | `?claims[department]=OIT` | Any other raw claim your resolver, bootstrapper or `session_claims` read. Values are text (or lists with `claims[x][]=`; `claims[groups]` is split on commas like `groups`), so a claim compared to `true` or a number cannot be set |
+| `return_to` | `?return_to=/reports` | A path on the app, or a URL with the same scheme, host and port, to land on afterwards. Anything else is ignored |
 
 `upn`, `name`, `email` and `groups` win over the same names in `claims[...]`. The Okta ID
 (`sub`) defaults to `dev-<upn>`; set `claims[sub]` to use a real one. Without a UPN, or with
@@ -634,4 +634,4 @@ Publish with `php artisan vendor:publish --tag=okta-oidc-config`.
 - The `return_to` parameter is validated to be a **same-host URL** before being stored as the intended redirect.
 - **Unsafe methods** (POST, PUT, DELETE) are never automatically replayed after session expiry.
 - Federated logout clears both the local session and the Okta session.
-- The **dev login** route is registered only when `APP_ENV=local`, `OKTA_OIDC_DEV_LOGIN=true` and a key of at least 32 characters is set, and the config is not cached; the controller checks again on every request, so a cached route list cannot expose it either. Each request needs the key (compared in constant time; 404 otherwise), and cross-site requests are refused. The flag set anywhere else is logged as a warning.
+- The **dev login** route is registered only when `APP_ENV=local`, `OKTA_OIDC_DEV_LOGIN=true` and a key of at least 32 characters is set, and the config is not cached; the controller checks again on every request, so a cached route list cannot expose it either. Each request needs the key (compared in constant time; 404 otherwise), and cross-site requests are refused. The package never logs the key or stores it in the session, but it is part of the URL, so your local web server's access log may record it. The flag set anywhere else is logged as a warning.

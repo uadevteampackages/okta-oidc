@@ -65,6 +65,10 @@ class OidcSignIn
             // it, rotate the ID and the CSRF token. State was already validated by
             // ->user() and url.intended was pulled above, so nothing needed is lost.
             $request->session()->invalidate();
+            // invalidate() leaves the session without a CSRF token until the next
+            // request; issue one now, so a bootstrapper or the redirect target in this
+            // request can use csrf_token().
+            $request->session()->regenerateToken();
         }
 
         $request->session()->put(OidcConfig::principalSessionKey(), $principal);

@@ -19,14 +19,16 @@ class DevLoginController extends Controller
 {
     public function __invoke(Request $request, OidcSignIn $signIn): Response
     {
+        $allowed = DevLogin::enabled() && DevLogin::authorized($request);
+
+        // Laravel records the full GET URL as the session's previous URL after the
+        // response, a 404 included, and a page may render it (a Back link). Drop the
+        // key from the request before any response, so it is never recorded.
+        DevLogin::forgetKey($request);
+
         // 404 rather than 403 for a wrong or missing key, so the response does not
         // reveal that the route exists.
-        abort_unless(DevLogin::enabled() && DevLogin::authorized($request), 404);
-
-        // Laravel records the full GET URL as the session's previous URL after this
-        // returns, and a page may render it (a Back link). Drop the key from the
-        // request now that it has been checked, so it is not recorded.
-        DevLogin::forgetKey($request);
+        abort_unless($allowed, 404);
 
         try {
             $oidcUser = DevLogin::oidcUser($request);
