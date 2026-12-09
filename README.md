@@ -474,6 +474,8 @@ marks as started by another site (`Sec-Fetch-Site: cross-site`) is refused even 
 It is not meant to keep out an agent working in your checkout: the agent reads the key from
 `.env`, which is how it signs in. It does not need hashing for the same reason.
 
+A `.env` pulled from Vault with `ua-pull-env-from-vault` gets `APP_ENV=local` (older pulls wrote `dev`; change it to `local`), and pulling replaces the file, so add the flag and key again after each pull.
+
 Set these in your local `.env` only. Never put it in Vault: if it is set in any other
 environment the route is still not registered, and a warning is logged on every request so
 the stray flag gets noticed and removed (except under `APP_ENV=testing`, where the test suite

@@ -32,7 +32,11 @@ OKTA_OIDC_DEV_LOGIN_KEY=<output of: php -r 'echo bin2hex(random_bytes(16)), PHP_
 ```
 
 Never put them in `.env.example`, Vault, a deploy file, or a commit. If `APP_ENV` is not
-`local`, stop and ask the user: the dev login is deliberately unavailable there.
+`local`, stop and ask the user: the dev login is deliberately unavailable there. A local
+`.env` that says `APP_ENV=dev` was pulled from Vault by an older team skill; ask the user
+whether to change it to `local` (it also turns on the app's other local-only behaviour, such
+as Debugbar), and re-pulling gives `local` anyway. Pulling a `.env` from Vault replaces the
+file, so add the flag and key again afterwards.
 
 The dev login is also off while the config is cached, and its route is missing from a route
 cache built while it was off. If `bootstrap/cache/config.php` or `bootstrap/cache/routes-v7.php`
