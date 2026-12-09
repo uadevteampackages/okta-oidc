@@ -1,6 +1,6 @@
 ---
 name: okta-oidc-dev-login
-description: "Signs in to a locally running app that uses ua/okta-oidc as any user, without Okta, through the package's local-only dev login. Activate when you need to open, browse, or test pages that require sign-in; check a change in a browser; try a page as a particular user, role, group, or set of Okta claims; check authorization (what a regular user versus an admin can reach); or when the user asks you to log them in as someone. Covers turning the dev login on, building the sign-in URL, picking the claims the app reads, and reading its errors."
+description: "Signs in to a locally running app that uses ua/okta-oidc as any user, without Okta, through the package's local-only dev login. Activate when you need to open, browse, or test pages that require sign-in; check a change in a browser; try a page as a particular user, role, group, or set of Okta claims; check authorization (what a regular user versus an admin can reach); or when the user asks you to log them in as someone. Covers turning the dev login on, checking which database the sign-in writes to (and asking before using one that is not clearly local), building the sign-in URL, picking the claims the app reads, and reading its errors."
 license: MIT
 metadata:
   author: ua
@@ -57,7 +57,35 @@ The app reads Okta claims; a dev login only gets the ones you pass. Look at:
 Use the claim names and types Okta really sends: `groups` is a list of group names. When the
 user names someone ("log me in as jdoe in the admins group"), use exactly what they gave.
 
-## 3. Sign in
+## 3. Check which database the sign-in writes to
+
+A dev login runs the app's real sign-in code, which may create or update user rows, here for
+a user and groups you made up. Before the first dev login in a conversation, find out where
+that goes and tell the user.
+
+- Print the default connection without credentials:
+
+  ```sh
+  php artisan tinker --execute='$n = config("database.default"); echo json_encode(["connection" => $n] + array_intersect_key(config("database.connections.$n", []), array_flip(["driver", "host", "port", "database", "service_name", "tns"]))), PHP_EOL;'
+  ```
+
+- If the bootstrapper, or a model it uses, writes through another connection
+  (`protected $connection = '...'` on a model, or `DB::connection('...')`), run the same
+  command with `$n = "<that connection>";` and report it too.
+- Never print or repeat usernames, passwords or full `DATABASE_URL` values.
+
+Then:
+
+- **Clearly local** (driver `sqlite`, or host `127.0.0.1`, `localhost`, `::1`, or a service
+  name from the app's `docker-compose` file): tell the user which database it is and go on.
+- **Anything else**, including the shared test database servers: stop and ask the user to
+  confirm, naming the connection, host and database, before signing in. Do not decide for
+  yourself that a remote database is safe because of its name; production hosts do not always
+  say so. One confirmation covers that database for the rest of the conversation; ask again
+  if the database changes. If the user declines, suggest pointing the local `.env` at a local
+  database instead.
+
+## 4. Sign in
 
 Open this URL in the browser you are testing with (the session cookie stays in that browser):
 
@@ -87,7 +115,7 @@ Outside a browser (curl, an HTTP client), keep the session cookie between reques
 example `curl -g -c jar -b jar -L '<url>'` (`-g` stops curl reading the `[ ]` in
 `claims[...]` as a pattern; without it curl fails with "bad range in URL").
 
-## 4. Read the result
+## 5. Read the result
 
 - **Redirect into the app**: signed in. The session has `okta.dev_login = true`.
 - **422 with a plain-text message**: the parameters are wrong (missing or incomplete UPN,
@@ -101,9 +129,7 @@ example `curl -g -c jar -b jar -L '<url>'` (`-g` stops curl reading the `[ ]` in
 ## Things to tell the user
 
 - Say which UPN and claims you signed in with.
-- A dev login writes to whatever database the local `.env` points at, exactly like a real
-  sign-in (the bootstrapper may create or update the user's row). Mention it if `DB_HOST` is
-  not a local database.
+- Which database the sign-in wrote to (step 3).
 - With the default `UsernamePrincipalResolver`, the principal is the UPN without its domain,
   so `jdoe@ua.edu` and `jdoe@crimson.ua.edu` share one principal, just as they do through
   Okta. Report it if that matters for what you are testing.

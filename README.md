@@ -525,8 +525,11 @@ Signing in as a regular user and trying the admin pages is the quickest way to c
 authorization.
 
 If your bootstrapper looks users up in the database (`EloquentUserBootstrapper` matches by
-email), a dev login creates or updates that row just like a real sign-in does. Check which
-database your local `.env` points at before letting an agent loose.
+email), a dev login creates or updates that row just like a real sign-in does, here for users
+and groups you made up. Check which database your local `.env` points at before letting an
+agent loose. The agent skill has agents report the database before the first dev login and
+ask you to confirm any database that is not clearly local (SQLite, `127.0.0.1`, `localhost`,
+or a Docker service).
 
 ### Using it from an AI agent
 
