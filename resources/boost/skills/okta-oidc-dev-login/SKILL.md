@@ -120,7 +120,7 @@ example `curl -g -c jar -b jar -L '<url>'` (`-g` stops curl reading the `[ ]` in
 - **Redirect into the app**: signed in. The session has `okta.dev_login = true`.
 - **422 with a plain-text message**: the parameters are wrong (missing or incomplete UPN,
   or the unsupported `?user=` / `?as=`). The message says what to send.
-- **404**: the dev login is off, the key is wrong, or the request was cross-site. Check step 1
+- **404**: the dev login is off or the key is wrong. Check step 1
   instead of retrying with other URLs.
 - **An error from the app's own sign-in code** (for example a 403 from the bootstrapper):
   the claims you sent do not satisfy the app. Revisit step 2; a real user with those claims
