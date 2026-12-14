@@ -122,23 +122,16 @@ it('returns 404 for a missing or wrong key', function (?string $key) {
     'prefix' => [substr(DEV_LOGIN_KEY, 0, 31)],
 ]);
 
-it('returns 404 for a request another site started, even with the key', function () {
+it('allows a request with the key whatever Sec-Fetch-Site says', function (string $site) {
     registerDevLogin('local', true);
 
-    $this->withHeader('Sec-Fetch-Site', 'cross-site')
-        ->get(devLoginUrl(DEV_ADMIN))
-        ->assertNotFound();
-
-    expect(session()->has(OidcConfig::principalSessionKey()))->toBeFalse();
-});
-
-it('allows a request opened directly or from the app itself', function (string $site) {
-    registerDevLogin('local', true);
-
+    // cross-site is what a browser agent's navigation sends (Claude in Chrome).
     $this->withHeader('Sec-Fetch-Site', $site)
         ->get(devLoginUrl(DEV_ADMIN))
         ->assertRedirect('/');
-})->with(['none', 'same-origin', 'same-site']);
+
+    expect(session()->has(OidcConfig::principalSessionKey()))->toBeTrue();
+})->with(['none', 'same-origin', 'same-site', 'cross-site']);
 
 it('treats a flag that is not a true value as off', function () {
     registerDevLogin('local', false);
@@ -462,11 +455,9 @@ it('accepts a same-origin URL whatever the case of its host', function () {
 it('does not record the key in the previous URL when it refuses a request', function () {
     registerDevLogin('local', true);
 
-    $this->withHeader('Sec-Fetch-Site', 'cross-site')
-        ->get(devLoginUrl(DEV_ADMIN))
-        ->assertNotFound();
+    $this->get(devLoginUrl(DEV_ADMIN, str_repeat('x', 32)))->assertNotFound();
 
-    expect((string) session()->previousUrl())->not->toContain(DEV_LOGIN_KEY);
+    expect((string) session()->previousUrl())->not->toContain(str_repeat('x', 32));
 });
 
 it('stays off in an application that booted from a cached config, even once the file is gone', function () {

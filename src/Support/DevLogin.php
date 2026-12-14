@@ -116,23 +116,21 @@ class DevLogin
     }
 
     /**
-     * The request carries the configured key and was not sent by another site.
+     * The request carries the configured key.
      *
      * The key stops another site from signing the browser in by sending it to this
-     * URL, since that site cannot know it. Sec-Fetch-Site is a second check: browsers
-     * mark a request another site started as cross-site, while opening the URL
-     * directly (an agent, the address bar) sends none.
+     * URL, since that site cannot know it. Sec-Fetch-Site is deliberately not
+     * checked: a browser agent's navigation (the Claude in Chrome extension, for
+     * one) arrives as cross-site with no Sec-Fetch-User or Referer, the same
+     * headers a hostile site's redirect sends, so refusing cross-site requests
+     * would lock agents out without telling the two apart.
      */
     public static function authorized(Request $request): bool
     {
         $key = static::key();
         $given = $request->query('key');
 
-        if ($key === null || ! is_string($given) || ! hash_equals($key, $given)) {
-            return false;
-        }
-
-        return $request->headers->get('Sec-Fetch-Site') !== 'cross-site';
+        return $key !== null && is_string($given) && hash_equals($key, $given);
     }
 
     /**

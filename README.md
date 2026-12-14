@@ -469,8 +469,9 @@ OKTA_OIDC_DEV_LOGIN_KEY=   # php -r 'echo bin2hex(random_bytes(16)), PHP_EOL;'
 
 Every request must include the key as `?key=`; a missing or wrong key gets a 404. The key is
 what stops another website from signing your browser in by sending it to this URL while the
-app runs locally, since that site cannot know it. As a second check, a request the browser
-marks as started by another site (`Sec-Fetch-Site: cross-site`) is refused even with the key.
+app runs locally, since that site cannot know it. Cross-site requests are not refused: a
+browser agent's navigation (the Claude in Chrome extension, for one) reaches the app marked
+`Sec-Fetch-Site: cross-site`, with the same headers another site's redirect would send.
 It is not meant to keep out an agent working in your checkout: the agent reads the key from
 `.env`, which is how it signs in. It does not need hashing for the same reason.
 
@@ -548,8 +549,7 @@ third-party package's guidance when it is listed there.
 
 ### Guarding it in your app
 
-The package's own tests cover the guards (environment, flag, key, cached config, cross-site
-requests). If you want a smoke check in your app that its test environment never exposes the
+The package's own tests cover the guards (environment, flag, key, cached config). If you want a smoke check in your app that its test environment never exposes the
 route, this is enough; it does not test a deployed environment:
 
 ```php
@@ -639,4 +639,4 @@ Publish with `php artisan vendor:publish --tag=okta-oidc-config`.
 - The `return_to` parameter is validated to be a **same-host URL** before being stored as the intended redirect.
 - **Unsafe methods** (POST, PUT, DELETE) are never automatically replayed after session expiry.
 - Federated logout clears both the local session and the Okta session.
-- The **dev login** route is registered only when `APP_ENV=local`, `OKTA_OIDC_DEV_LOGIN=true` and a key of at least 32 characters is set, and the config is not cached; the controller checks again on every request, so a cached route list cannot expose it either. Each request needs the key (compared in constant time; 404 otherwise), and cross-site requests are refused. The package never logs the key or stores it in the session, and removes it from the request's query once checked, but it is part of the URL: your local web server's access log, and any tool that reads the raw request URI, may record it. The flag set anywhere else is logged as a warning.
+- The **dev login** route is registered only when `APP_ENV=local`, `OKTA_OIDC_DEV_LOGIN=true` and a key of at least 32 characters is set, and the config is not cached; the controller checks again on every request, so a cached route list cannot expose it either. Each request needs the key (compared in constant time; 404 otherwise). The package never logs the key or stores it in the session, and removes it from the request's query once checked, but it is part of the URL: your local web server's access log, and any tool that reads the raw request URI, may record it. The flag set anywhere else is logged as a warning.
